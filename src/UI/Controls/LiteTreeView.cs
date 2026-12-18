@@ -3,14 +3,14 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 using LibreHardwareMonitor.Hardware;
-using LiteMonitor.src.Core;
+using SlimMonitor.src.Core;
 
-namespace LiteMonitor.src.UI.Controls
+namespace SlimMonitor.src.UI.Controls
 {
     public class LiteTreeView : TreeView
     {
-        private static readonly Brush _selectBgBrush = new SolidBrush(Color.FromArgb(204, 232, 255)); 
-        private static readonly Brush _hoverBrush = new SolidBrush(Color.FromArgb(250, 250, 250)); 
+        private static readonly Brush _selectBgBrush = new SolidBrush(UIColors.NavSelected);
+        private static readonly Brush _hoverBrush = new SolidBrush(UIColors.MainBg);
         private static readonly Pen _linePen = new Pen(Color.FromArgb(240, 240, 240)); 
         private static readonly Brush _chevronBrush = new SolidBrush(Color.Gray); 
 
@@ -40,7 +40,7 @@ namespace LiteMonitor.src.UI.Controls
             this.FullRowSelect = true;
             this.BorderStyle = BorderStyle.None;
             this.BackColor = Color.White;
-            this.ItemHeight = UIUtils.S(28); 
+            this.ItemHeight = UIUtils.S(32);
 
             _baseFont = new Font("Microsoft YaHei UI", 9f);
             _boldFont = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
@@ -244,12 +244,12 @@ namespace LiteMonitor.src.UI.Controls
         private Color GetColorByType(SensorType type)
         {
             switch (type) {
-                case SensorType.Temperature: return Color.FromArgb(200, 60, 0); 
-                case SensorType.Load: return Color.FromArgb(0, 100, 0); 
+                case SensorType.Temperature: return UIColors.TextWarn;
+                case SensorType.Load: return UIColors.Primary;
                 case SensorType.Power: return Color.Purple;
                 case SensorType.Clock: return Color.DarkBlue;
                 // ★★★ 修改：默认颜色改为绿色 ★★★
-                default: return Color.FromArgb(34, 139, 34); // ForestGreen
+                default: return UIColors.Primary; // ForestGreen
             }
         }
 

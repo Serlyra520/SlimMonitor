@@ -8,7 +8,7 @@
 // </auto-generated>
 //------------------------------------------------------------------------------
 
-namespace LiteMonitor.Properties {
+namespace SlimMonitor.Properties {
     using System;
     
     
@@ -39,7 +39,7 @@ namespace LiteMonitor.Properties {
         internal static global::System.Resources.ResourceManager ResourceManager {
             get {
                 if (object.ReferenceEquals(resourceMan, null)) {
-                    global::System.Resources.ResourceManager temp = new global::System.Resources.ResourceManager("LiteMonitor.Properties.Resources", typeof(Resources).Assembly);
+                    global::System.Resources.ResourceManager temp = new global::System.Resources.ResourceManager("SlimMonitor.Properties.Resources", typeof(Resources).Assembly);
                     resourceMan = temp;
                 }
                 return resourceMan;
@@ -73,16 +73,6 @@ namespace LiteMonitor.Properties {
         /// <summary>
         ///   查找 System.Drawing.Bitmap 类型的本地化资源。
         /// </summary>
-        internal static System.Drawing.Bitmap CleanMem {
-            get {
-                object obj = ResourceManager.GetObject("CleanMem", resourceCulture);
-                return ((System.Drawing.Bitmap)(obj));
-            }
-        }
-        
-        /// <summary>
-        ///   查找 System.Drawing.Bitmap 类型的本地化资源。
-        /// </summary>
         internal static System.Drawing.Bitmap HardwareInfo {
             get {
                 object obj = ResourceManager.GetObject("HardwareInfo", resourceCulture);
@@ -96,16 +86,6 @@ namespace LiteMonitor.Properties {
         internal static System.Drawing.Bitmap MonitorHistory {
             get {
                 object obj = ResourceManager.GetObject("MonitorHistory", resourceCulture);
-                return ((System.Drawing.Bitmap)(obj));
-            }
-        }
-        
-        /// <summary>
-        ///   查找 System.Drawing.Bitmap 类型的本地化资源。
-        /// </summary>
-        internal static System.Drawing.Bitmap NetworkIcon {
-            get {
-                object obj = ResourceManager.GetObject("NetworkIcon", resourceCulture);
                 return ((System.Drawing.Bitmap)(obj));
             }
         }

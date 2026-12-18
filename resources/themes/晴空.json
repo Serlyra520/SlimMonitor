@@ -1,0 +1,40 @@
+{
+  "version": 3,
+  "name": "晴空",
+  "layout": {
+    "showTitle": false,
+    "showGroups": true,
+    "rowHeight": 40,
+    "padding": 13,
+    "cornerRadius": 14,
+    "groupRadius": 9,
+    "groupPadding": 6,
+    "groupSpacing": 29,
+    "groupBottom": 0,
+    "groupTitleOffset": 5,
+    "itemGap": 2
+  },
+  "font": {
+    "family": "Microsoft YaHei UI",
+    "valueFamily": "Segoe UI Semibold",
+    "title": 11,
+    "group": 10,
+    "item": 9,
+    "value": 11,
+    "bold": false
+  },
+  "color": {
+    "background": "#E2F0FE",
+    "groupBackground": "#FCFDFF",
+    "textTitle": "#0C2034",
+    "textGroup": "#004E89",
+    "textPrimary": "#2B3D4F",
+    "valueSafe": "#01457A",
+    "valueWarn": "#744301",
+    "valueCrit": "#A2012D",
+    "barBackground": "#D0DFEE",
+    "barLow": "#0B6AB5",
+    "barMid": "#985A01",
+    "barHigh": "#C01039"
+  }
+}

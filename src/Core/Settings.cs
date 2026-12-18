@@ -3,28 +3,76 @@ using System.Collections.Generic;
 using System.Collections.Concurrent;
 using System.Drawing;
 using System.Text.Json.Serialization;
-using LiteMonitor.src.Core;
-using LiteMonitor.src.Plugins;
-namespace LiteMonitor
+using SlimMonitor.src.Core;
+namespace SlimMonitor
 {
-    public class Settings
+    public class Settings : IJsonOnDeserialized
     {
         // ====== 基础设置 ======
-        public string Skin { get; set; } = "DarkFlat_Classic";
+        public string Skin { get; set; } = ThemeManager.DefaultName;
         public bool TopMost { get; set; } = true;
         public bool AutoStart { get; set; } = false;
+        public bool CheckUpdates { get; set; } = true;
+        public DateTime LastUpdateCheckUtc { get; set; }
+        public string LatestRelease { get; set; } = "";
         public int RefreshMs { get; set; } = 1000;
         public double AnimationSpeed { get; set; } = 0.35;
         public Point Position { get; set; } = new Point(-1, -1);
 
         // ====== 界面与行为 ======
-        public bool AutoCheckUpdate { get; set; } = true; // ★★★ [新增] 自动检查更新 ★★★
-        public bool HorizontalMode { get; set; } = false;
-        public double Opacity { get; set; } = 0.85;
+        public bool ScanPowerDevices { get; set; }
+        public bool ScanControllers { get; set; }
+        public bool UseCanvas { get; set; }
+        [JsonPropertyName("Canvas")] public CanvasLayout DefaultCanvas { get; set; } = new();
+        public Dictionary<string, CanvasLayout> CanvasPresets { get; set; } = new();
+        public string ActivePreset { get; set; } = "";
+        [JsonIgnore] public CanvasLayout Canvas => CanvasPresets.GetValueOrDefault(ActivePreset) ?? DefaultCanvas;
+        [JsonIgnore] public bool CanvasActive => UseCanvas;
+        public bool AutoHorizontal { get; set; }
+        public int VerticalColumns { get; set; } = 1;
+        public int HorizontalColumns { get; set; }
+        [JsonIgnore] public bool HorizontalMode => !UseCanvas && AutoHorizontal;
+
+        // 旧版横条优先于自由画布，即使两个标志同时为真也要恢复原来的显示方式。
+        private bool _legacyHorizontal;
+        [JsonPropertyName("HorizontalMode")]
+        public bool LegacyHorizontal { set => _legacyHorizontal = value; }
+        void IJsonOnDeserialized.OnDeserialized()
+        {
+            if (_legacyHorizontal) { UseCanvas = false; AutoHorizontal = true; }
+            CanvasPresets ??= new();
+            if (ActivePreset == null || !CanvasPresets.ContainsKey(ActivePreset)) ActivePreset = "";
+            VerticalColumns = Math.Clamp(VerticalColumns, 1, 4);
+            HorizontalColumns = Math.Clamp(HorizontalColumns, 0, 12);
+        }
+
+        public bool OnPanel(MonitorItemConfig item)
+        {
+            if (!CanvasActive) return item.VisibleInPanel;
+            foreach (var metric in Canvas.Items)
+                if (metric.Key == item.Key) return true;
+            return false;
+        }
+
+        public double Opacity { get; set; } = 0.95;
         public string Language { get; set; } = "";
         public bool ClickThrough { get; set; } = false;
-        public bool AutoHide { get; set; } = true;
+        public bool AutoHide { get; set; }
+        public bool SnapToEdges { get; set; } = true;
+        private bool? _smartStyle;
+        public bool SmartStyle { get => _smartStyle ?? true; set => _smartStyle = value; }
+
+        // 升级时沿用原有配色开关。只读入旧键，保存时仅输出 SmartStyle。
+        [JsonPropertyName("SmartContrast")]
+        public bool LegacySmartContrast { set => _smartStyle ??= value; }
+        public bool LogEnabled { get; set; }
+        public Keys OverlayHotkey { get; set; } = Keys.Control | Keys.F1;
+        public int LogSizeMB { get; set; } = 10;
+        public int LogMinutes { get; set; } = 60;
+        public int LogIntervalSeconds { get; set; } = 1;
+        public int OverlayRecoverySeconds { get; set; } = 2;
         public bool ClampToScreen { get; set; } = true;
+        public int BarHeight { get; set; } = 4;
         public int PanelWidth { get; set; } = 240;
         public double UIScale { get; set; } = 1.0;
 
@@ -45,9 +93,7 @@ namespace LiteMonitor
         public string ScreenDevice { get; set; } = "";
 
         // ====== 任务栏 ======
-        public bool ShowTaskbar { get; set; } = true;
-        // ★★★ 新增：横条模式是否跟随任务栏布局？ ★★★
-        public bool HorizontalFollowsTaskbar { get; set; } = false;
+        public bool ShowTaskbar { get; set; } = false;
         public bool HideMainForm { get; set; } = false;
         public bool HideTrayIcon { get; set; } = false;
         public bool TaskbarAlignLeft { get; set; } = true;
@@ -72,7 +118,7 @@ namespace LiteMonitor
         // ★★★ [新增] 横条/桌面模式 间距配置 ★★★
         public int HorizontalItemSpacing { get; set; } = 12;  // 组间距 (默认 12)
         public int HorizontalInnerSpacing { get; set; } = 8;  // 标签与值间距 (默认 8)
-        public bool HorizontalSingleLine { get; set; } = false; // [新增] 横条模式单行显示
+        public bool HorizontalSingleLine { get; set; } = true; // [新增] 横条模式单行显示
 
         // ★★★ 常量定义：用于 GetStyle 中的默认策略 ★★★
         public const string DEFAULT_TB_FONT = "Microsoft YaHei UI"; // 任务栏默认字体（兼容多语言环境，系统自带）
@@ -90,7 +136,7 @@ namespace LiteMonitor
         // 任务栏行为配置
         public bool TaskbarClickThrough { get; set; } = false;     // 鼠标穿透
         public bool TaskbarSingleLine { get; set; } = false;// 单行显示
-        public bool TaskbarHoverShowAll { get; set; } = true; // [新增] 悬浮显示所有监控项
+        public bool TaskbarHoverShowAll { get; set; } = false; // [新增] 悬浮显示所有监控项
         public int TaskbarManualOffset { get; set; } = 0;// 手动偏移量 (像素)
 
         // ====== 任务栏：高级自定义外观 ======
@@ -119,6 +165,7 @@ namespace LiteMonitor
         public bool IgnoreSmbTraffic { get; set; } = true;
         
         // ====== 记录与报警 ======
+        public Dictionary<string, float> ManualLimits { get; set; } = new();
         public float RecordedMaxCpuPower { get; set; } = 65.0f;
         public float RecordedMaxCpuClock { get; set; } = 4200.0f;
         public float RecordedMaxGpuPower { get; set; } = 100.0f;
@@ -135,23 +182,19 @@ namespace LiteMonitor
 
         public bool MaxLimitTipShown { get; set; } = false;
         
-        public bool AlertTempEnabled { get; set; } = true;
+        public bool AlertTempEnabled { get; set; } = false;
         public int AlertTempThreshold { get; set; } = 80;
 
-        public bool WebServerEnabled { get; set; } = false;
-        public int WebServerPort { get; set; } = 5000; // 默认端口
-        public string WebServerPassword { get; set; } = ""; // 访问密码
-        
         public ThresholdsSet Thresholds { get; set; } = new ThresholdsSet();
 
         [JsonIgnore] public DateTime LastAlertTime { get; set; } = DateTime.MinValue;
         [JsonIgnore] public long SessionUploadBytes { get; set; } = 0;
         [JsonIgnore] public long SessionDownloadBytes { get; set; } = 0;
+        internal bool MaxRecordsChanged;
         [JsonIgnore] public DateTime LastAutoSaveTime { get; set; } = DateTime.MinValue;
 
         public Dictionary<string, string> GroupAliases { get; set; } = new Dictionary<string, string>();
         public List<MonitorItemConfig> MonitorItems { get; set; } = new List<MonitorItemConfig>();
-        public List<PluginInstanceConfig> PluginInstances { get; set; } = new List<PluginInstanceConfig>();
 
         // ★★★ [新增] 极简样式封装（复制到 Settings 类里） ★★★
         public struct TBStyle { 
@@ -179,11 +222,6 @@ namespace LiteMonitor
             // 委托给 SettingsHelper 加载
             _instance = SettingsHelper.Load(forceReload);
             
-            // 兼容旧配置：如果 WebServerPassword 为 null，初始化为空字符串
-            if (_instance.WebServerPassword == null)
-            {
-                _instance.WebServerPassword = "";
-            }
 
             return _instance;
         }
@@ -206,13 +244,9 @@ namespace LiteMonitor
         private static readonly ConcurrentDictionary<string, MonitorItemConfig> _protoCache = new ConcurrentDictionary<string, MonitorItemConfig>();
 
         // [Optimization] Cache keys to avoid string concatenation in hot paths
-        [JsonIgnore] public string CachedPropLabelKey { get; private set; } = "";
-        [JsonIgnore] public string CachedPropShortLabelKey { get; private set; } = "";
         [JsonIgnore] public string CachedUIGroup { get; private set; } = "";
         [JsonIgnore] public string CachedItemsKey { get; private set; } = ""; // Items.Key
         [JsonIgnore] public string CachedGroupsKey { get; private set; } = ""; // Groups.UIGroup
-        [JsonIgnore] public string CachedDashColorKey { get; private set; } = "";
-        [JsonIgnore] public string CachedDashUnitKey { get; private set; } = "";
 
         public string Key 
         { 
@@ -226,62 +260,39 @@ namespace LiteMonitor
                 // 极简模式：直接从缓存的原型对象拷贝所有属性，无需额外对象分配
                 if (_protoCache.TryGetValue(k, out var p))
                 {
-                    CachedPropLabelKey = p.CachedPropLabelKey;
-                    CachedPropShortLabelKey = p.CachedPropShortLabelKey;
                     CachedItemsKey = p.CachedItemsKey;
                     CachedUIGroup = p.CachedUIGroup;
                     CachedGroupsKey = p.CachedGroupsKey;
-                    CachedDashColorKey = p.CachedDashColorKey;
-                    CachedDashUnitKey = p.CachedDashUnitKey;
                     return;
                 }
 
                 // 首次计算
-                CachedPropLabelKey = UIUtils.Intern("PROP.Label." + _key);
-                CachedPropShortLabelKey = UIUtils.Intern("PROP.ShortLabel." + _key);
                 CachedItemsKey = UIUtils.Intern("Items." + _key);
 
                 if (_key == "MEM.Load" || _key == "MOBO.Temp" || _key == "DISK.Temp" || _key == "CASE.Fan"|| _key == "FPS") 
                     CachedUIGroup = "HOST"; 
-                else if (_key.StartsWith("DASH."))
-                {
-                    CachedUIGroup = "DASH";
-                    string sub = _key.Substring(5);
-                    CachedDashColorKey = UIUtils.Intern(sub + ".Color");
-                    CachedDashUnitKey = UIUtils.Intern(sub + ".Unit");
-                }
                 else
                     CachedUIGroup = UIUtils.Intern(_key.Split('.')[0]); 
                 
                 CachedGroupsKey = UIUtils.Intern("Groups." + CachedUIGroup);
                 
                 // 存入缓存
-                _protoCache[k] = this;
+                if (!k.StartsWith("EXT.")) _protoCache[k] = this;
             }
         }
-        // ★★★ [优化] 分离用户配置与系统动态值 ★★★
-        // UserLabel: 用户手动设置的名称 (持久化)。为空表示跟随系统。
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public ExtraMetric? Source { get; set; }
+        [JsonIgnore] public string DefaultLabel => Source?.Label ?? LanguageManager.GetOriginal(CachedItemsKey);
+        [JsonIgnore] public string DefaultShort => Source?.ShortLabel ?? LanguageManager.GetOriginal("Short." + Key);
+        [JsonIgnore] public bool IsExtension => Source != null && Source.Key == Key;
+
         public string UserLabel { get; set; } = ""; 
         public string TaskbarLabel { get; set; } = "";
 
-        // DynamicLabel: 插件运行时计算的名称 (不持久化)。
-        [JsonIgnore]
-        public string DynamicLabel { get; set; } = "";
-        
-        [JsonIgnore]
-        public string DynamicTaskbarLabel { get; set; } = "";
-
-        // DisplayLabel: 最终显示名称 (优先显示用户设置，否则显示动态值)
-        [JsonIgnore]
-        public string DisplayLabel => !string.IsNullOrEmpty(UserLabel) ? UserLabel : DynamicLabel;
-        
-        [JsonIgnore]
-        public string DisplayTaskbarLabel => !string.IsNullOrEmpty(TaskbarLabel) ? TaskbarLabel : DynamicTaskbarLabel;
-
         // ★★★ [新增] 自定义单位配置 ★★★
         // null/"Auto" = 自动(默认), "" = 不显示, "{u}/s" = 自定义格式
-        public string UnitPanel { get; set; } = null; 
-        public string UnitTaskbar { get; set; } = null;
+        public string? UnitPanel { get; set; }
+        public string? UnitTaskbar { get; set; }
         public bool VisibleInPanel { get; set; } = true;
         public bool VisibleInTaskbar { get; set; } = false;
         
@@ -338,23 +349,4 @@ namespace LiteMonitor
         public double Crit { get; set; } = 0;
     }
 
-    public class PluginInstanceConfig
-    {
-        public string Id { get; set; } = "";
-        public string TemplateId { get; set; } = "";
-        public bool Enabled { get; set; } = false;
-        public int CustomInterval { get; set; } = 0; // 自定义刷新频率 (0 = 使用模版默认)
-        
-        // 全局参数 (Scope="global")
-        public Dictionary<string, string> InputValues { get; set; } = new Dictionary<string, string>();
-        
-        // 目标列表 (Scope="target")
-        // 每个元素是一个 Dictionary，存储该目标的所有 target 参数
-        public List<Dictionary<string, string>> Targets { get; set; } = new List<Dictionary<string, string>>();
-
-        // [Optimization] Runtime key cache to avoid redundant string generation in PluginExecutor
-        // Map: TargetIndex_OutputKey -> KeysBundle
-        [JsonIgnore] 
-        public ConcurrentDictionary<string, PluginOutputKeys> KeyCache { get; } = new ConcurrentDictionary<string, PluginOutputKeys>();
-    }
 }

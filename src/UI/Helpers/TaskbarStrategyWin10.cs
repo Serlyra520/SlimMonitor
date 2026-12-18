@@ -1,9 +1,9 @@
 using System;
 using System.Drawing;
 using System.Windows.Forms;
-using static LiteMonitor.src.UI.Helpers.NativeMethods;
+using static SlimMonitor.src.UI.Helpers.NativeMethods;
 
-namespace LiteMonitor.src.UI.Helpers
+namespace SlimMonitor.src.UI.Helpers
 {
     /// <summary>
     /// Win10 任务栏策略

@@ -3,12 +3,12 @@ using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
 using LibreHardwareMonitor.Hardware;
-using LiteMonitor;
-using LiteMonitor.src.SystemServices;
-using LiteMonitor.src.Core;
-using LiteMonitor.src.UI.Controls;
+using SlimMonitor;
+using SlimMonitor.src.SystemServices;
+using SlimMonitor.src.Core;
+using SlimMonitor.src.UI.Controls;
 
-namespace LiteMonitor.src.UI
+namespace SlimMonitor.src.UI
 {
     public class HardwareInfoForm : Form
     {
@@ -23,17 +23,17 @@ namespace LiteMonitor.src.UI
 
         public HardwareInfoForm()
         {
-            this.Text = T("LiteMonitor - Hardware Info", "LiteMonitor - 系统硬件详情");
-            this.Size = new Size(UIUtils.S(600), UIUtils.S(750)); // 稍微加宽一点
+            this.Text = T("SlimMonitor - Hardware Info", "SlimMonitor - 系统硬件详情");
+            this.Size = new Size(UIUtils.S(600), UIUtils.S(620)); // 稍微加宽一点
             this.StartPosition = FormStartPosition.CenterScreen;
             this.BackColor = Color.White;
             this.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
 
             // 搜索栏
-            var pnlToolbar = new Panel { Dock = DockStyle.Top, Height = UIUtils.S(40), Padding = new Padding(10), BackColor = Color.WhiteSmoke };
+            var pnlToolbar = new Panel { Dock = DockStyle.Top, Height = UIUtils.S(60), Padding = UIUtils.S(new Padding(20, 17, 20, 12)), BackColor = UIColors.MainBg };
             _searchInput = new TextBox { 
                 Dock = DockStyle.Fill, 
-                BorderStyle = BorderStyle.FixedSingle,
+                BorderStyle = BorderStyle.None, BackColor = UIColors.MainBg, ForeColor = UIColors.TextMain,
                 Font = new Font("Microsoft YaHei UI", 9f), 
                 PlaceholderText = T("Search sensor name...", "搜索传感器名称...") 
             };
@@ -41,7 +41,7 @@ namespace LiteMonitor.src.UI
             pnlToolbar.Controls.Add(_searchInput);
 
             // 表头
-            _headerPanel = new Panel { Dock = DockStyle.Top, Height = UIUtils.S(24), BackColor = Color.FromArgb(250, 250, 250) };
+            _headerPanel = new Panel { Dock = DockStyle.Top, Height = UIUtils.S(36), BackColor = UIColors.GroupHeader };
             _headerPanel.Paint += HeaderPanel_Paint;
             _headerPanel.Resize += (s, e) => _headerPanel.Invalidate();
 
@@ -117,7 +117,7 @@ namespace LiteMonitor.src.UI
             using (var pen = new Pen(Color.FromArgb(230, 230, 230)))
                 g.DrawLine(pen, 0, _headerPanel.Height - 1, w, _headerPanel.Height - 1);
 
-            var font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold); 
+            var font = UIFonts.Bold(9);
             
             // --- 坐标计算 (从右向左推，基准必须与 LiteTreeView 完全一致) ---
             // 布局逻辑: [窗口右边] - [右边距] - [图标占位] - [间距] - [Max列] - [间距] - [Value列]
@@ -139,12 +139,12 @@ namespace LiteMonitor.src.UI
             // 2. 绘制 "Sensor" (左侧)
             // 使用 Rectangle 而不是 Point，并垂直居中，防止位置跑偏
             Rectangle titleRect = new Rectangle(30, 0, xValueLeft - 10, _headerPanel.Height);
-            TextRenderer.DrawText(g, " " + T("Sensor", "硬件 > 传感器"), font, titleRect, Color.FromArgb(80, 80, 80), 
+            TextRenderer.DrawText(g, " " + T("Sensor", "传感器"), font, titleRect, UIColors.TextSub,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
 
             // 3. 绘制 "Max"
             Rectangle maxRect = new Rectangle(xMaxLeft, 0, colMaxW, _headerPanel.Height);
-            TextRenderer.DrawText(g, T("Max", "最大记录"), font, maxRect, Color.FromArgb(80, 80, 80), 
+            TextRenderer.DrawText(g, T("Max", "峰值"), font, maxRect, Color.FromArgb(80, 80, 80),
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.SingleLine);
 
             // 4. 绘制 "Value"
@@ -152,7 +152,6 @@ namespace LiteMonitor.src.UI
             TextRenderer.DrawText(g, T("Value", "数值"), font, valRect, Color.FromArgb(80, 80, 80), 
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.SingleLine);
             
-            font.Dispose();
         }
 
         private void RebuildTree(string filter)
@@ -190,9 +189,7 @@ namespace LiteMonitor.src.UI
             var groups = hw.Sensors.GroupBy(s => s.SensorType).OrderBy(g => g.Key);
             foreach (var group in groups)
             {
-                string typeIcon = GetSensorTypeString(group.Key);
-                string typeName = $"{typeIcon} {group.Key}"; 
-                
+                string typeName = GetSensorTypeString(group.Key);
                 // ★★★ 修改：创建节点时，把 SensorType (group.Key) 存入 Tag ★★★
                 var typeNode = new TreeNode(typeName) { Tag = group.Key };
 
@@ -288,38 +285,38 @@ namespace LiteMonitor.src.UI
         private string GetHardwareTypeString(HardwareType type)
         {
             switch (type) {
-                case HardwareType.Cpu: return T("💻 [CPU]", "💻 [处理器]");
+                case HardwareType.Cpu: return T("CPU", "处理器");
                 case HardwareType.GpuNvidia:
                 case HardwareType.GpuAmd:
-                case HardwareType.GpuIntel: return T("🎮 [GPU]", "🎮 [显卡]");
-                case HardwareType.Memory: return T("💾 [Memory]", "💾 [内存]");
-                case HardwareType.Motherboard: return T("⌨ [Motherboard]", "⌨ [主板]");
-                case HardwareType.Storage: return T("💽 [Storage]", "💽 [硬盘]");
-                case HardwareType.Network: return T("🌐 [Network]", "🌐 [网卡]"); 
-                case HardwareType.SuperIO: return T("📟 [SuperIO]", "📟 [IO芯片]");
+                case HardwareType.GpuIntel: return T("GPU", "显卡");
+                case HardwareType.Memory: return T("Memory", "内存");
+                case HardwareType.Motherboard: return T("Motherboard", "主板");
+                case HardwareType.Storage: return T("Storage", "硬盘");
+                case HardwareType.Network: return T("Network", "网卡");
+                case HardwareType.SuperIO: return T("SuperIO", "IO芯片");
                 // 可选：如果遇到水冷控制器等
-                case HardwareType.Cooler: return T("❄️ [Cooler]", "❄️ [散热器]");
-                default: return $"🟢 [{type}]";
+                case HardwareType.Cooler: return T("Cooler", "散热器");
+                default: return $"{type}";
             }
         }
         private string GetSensorTypeString(SensorType type)
         {
             switch (type) {
-                case SensorType.Temperature: return T("🌡️ [Temperature]", "🌡️ [温度]");
-                case SensorType.Load: return T("⌛ [Load]", "⌛ [负载]");
-                case SensorType.Fan: return T("🌀 [Fan]", "🌀 [风扇]");
-                case SensorType.Power: return T("⚡ [Power]", "⚡ [功耗]");
-                case SensorType.Clock: return T("⏱️ [Clock]", "⏱️ [频率]");
-                case SensorType.Control: return T("🎛️ [Control]", "🎛️ [控制]");
-                case SensorType.Voltage: return T("🔋 [Voltage]", "🔋 [电压]");
-                case SensorType.Data: return T("📈 [Data]", "📈 [数据]");
-                case SensorType.SmallData: return T("📶 [SmallData]", "📶 [小型数据]");
-                case SensorType.Throughput: return T("🚀 [Throughput]", "🚀 [吞吐量]");
+                case SensorType.Temperature: return T("Temperature", "温度");
+                case SensorType.Load: return T("Load", "负载");
+                case SensorType.Fan: return T("Fan", "风扇");
+                case SensorType.Power: return T("Power", "功耗");
+                case SensorType.Clock: return T("Clock", "频率");
+                case SensorType.Control: return T("Control", "控制");
+                case SensorType.Voltage: return T("Voltage", "电压");
+                case SensorType.Data: return T("Data", "数据");
+                case SensorType.SmallData: return T("SmallData", "小型数据");
+                case SensorType.Throughput: return T("Throughput", "吞吐量");
                 // ★★★ 新增以下三项 ★★★
-                case SensorType.Level: return T("📉 [Level]", "📉 [剩余/寿命]"); // 用于 SSD 寿命或油箱液位
-                case SensorType.Factor: return T("🔢 [Factor]", "🔢 [系数]");      // 用于写入放大系数等
-                case SensorType.Timing: return T("⏱️ [Timing]", "⏱️ [时序]");
-                default: return $"🟢 [{type}]";
+                case SensorType.Level: return T("Level", "剩余/寿命"); // 用于 SSD 寿命或油箱液位
+                case SensorType.Factor: return T("Factor", "系数");      // 用于写入放大系数等
+                case SensorType.Timing: return T("Timing", "时序");
+                default: return $"{type}";
             }
         }
 

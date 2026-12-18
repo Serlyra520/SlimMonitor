@@ -2,9 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using LibreHardwareMonitor.Hardware;
-using LiteMonitor.src.Core;
+using SlimMonitor.src.Core;
 
-namespace LiteMonitor.src.SystemServices
+namespace SlimMonitor.src.SystemServices
 {
     /// <summary>
     /// 组件处理器：负责 CPU 和 GPU 的复杂数值加工（聚合、修正、过滤）
@@ -12,23 +12,25 @@ namespace LiteMonitor.src.SystemServices
     public class ComponentProcessor
     {
         private readonly IComputer _computer;
-        private readonly Settings _cfg;
         private readonly SensorMap _sensorMap;
 
         private List<ISensor>? _cpuLoadSensorsCache = null;
-        private List<ISensor>? _cpuTempSensorsCache = null;
+        private readonly List<ISensor> _temperatures = new();
+        private long _nextTemperatureScan;
+        private bool _hadTemperature;
 
-        public ComponentProcessor(IComputer computer, Settings cfg, SensorMap sensorMap)
+        public ComponentProcessor(IComputer computer, SensorMap sensorMap)
         {
             _computer = computer;
-            _cfg = cfg;
             _sensorMap = sensorMap;
         }
 
         public void ClearCache()
         {
             _cpuLoadSensorsCache = null;
-            _cpuTempSensorsCache = null;
+            _temperatures.Clear();
+            _nextTemperatureScan = 0;
+            _hadTemperature = false;
         }
 
         /// <summary>
@@ -68,42 +70,37 @@ namespace LiteMonitor.src.SystemServices
             return null;
         }
 
-        /// <summary>
-        /// 获取 CPU 温度 (核心最大值)
-        /// </summary>
+        // 温度传感器可能在首次成功读取后才出现。缺失期间按慢速采样周期重新枚举。
         public float? GetCpuTemp()
         {
-            if (_cpuTempSensorsCache == null)
+            long now = Environment.TickCount64;
+            bool scanned = now >= _nextTemperatureScan;
+            if (scanned)
             {
-                var cpuT = _computer.Hardware.FirstOrDefault(h => h.HardwareType == HardwareType.Cpu);
-                if (cpuT != null)
-                {
-                    _cpuTempSensorsCache = new List<ISensor>();
-                    foreach (var s in cpuT.Sensors)
-                    {
-                        if (s.SensorType == SensorType.Temperature && 
-                            !SensorMap.Has(s.Name, "Distance") && !SensorMap.Has(s.Name, "Average") && !SensorMap.Has(s.Name, "Max"))
-                        {
-                            _cpuTempSensorsCache.Add(s);
-                        }
-                    }
-                }
+                _temperatures.Clear();
+                foreach (var cpu in _computer.Hardware)
+                    if (cpu.HardwareType == HardwareType.Cpu)
+                        foreach (var sensor in cpu.Sensors)
+                            if (sensor.SensorType == SensorType.Temperature && SensorMatcher.Match(cpu, sensor) == "CPU.Temp")
+                                _temperatures.Add(sensor);
             }
 
-            if (_cpuTempSensorsCache != null && _cpuTempSensorsCache.Count > 0)
+            float? die = null, maximum = null, average = null;
+            foreach (var sensor in _temperatures)
             {
-                float maxTemp = -1000f;
-                bool found = false;
-                foreach (var s in _cpuTempSensorsCache)
-                {
-                    if (s.Value.HasValue && s.Value.Value > 0)
-                    {
-                        if (s.Value.Value > maxTemp) { maxTemp = s.Value.Value; found = true; }
-                    }
-                }
-                if (found) return maxTemp;
+                if (sensor.Value is not float value || value is not (> 0 and <= 125)) continue;
+                if (SensorMap.Has(sensor.Name, "Tctl") || (SensorMap.Has(sensor.Name, "Tdie") && !SensorMap.Has(sensor.Name, "CCD")))
+                    die = Math.Max(die ?? 0, value);
+                else if (SensorMap.Has(sensor.Name, "Average"))
+                    average = Math.Max(average ?? 0, value);
+                else
+                    maximum = Math.Max(maximum ?? 0, value);
             }
-            return null;
+            var result = die ?? maximum ?? average;
+            if (scanned) _nextTemperatureScan = now + (result.HasValue ? 30000 : 3000);
+            if (_hadTemperature && !result.HasValue) _nextTemperatureScan = 0;
+            _hadTemperature = result.HasValue;
+            return result;
         }
 
         /// <summary>
@@ -135,7 +132,6 @@ namespace LiteMonitor.src.SystemServices
                     if (clk > maxRaw) maxRaw = clk;
                     if (clk > 400f) { sum += clk; count++; }
                 }
-                if (maxRaw > 0) _cfg.UpdateMaxRecord(key, maxRaw);
                 if (count > 0) return (float)(sum / count);
                 return maxRaw;
             }
@@ -146,7 +142,6 @@ namespace LiteMonitor.src.SystemServices
                 { 
                     // 熔断保护：过滤异常高功耗
                     if (s.Value.Value > 600.0f) return null;
-                    _cfg.UpdateMaxRecord(key, s.Value.Value); 
                     return s.Value.Value; 
                 }
                 return null;
@@ -163,7 +158,6 @@ namespace LiteMonitor.src.SystemServices
                     { 
                         float val = s.Value.Value; 
                         if (val > 6000.0f) return null; 
-                        _cfg.UpdateMaxRecord(key, val); 
                         return val; 
                     }
                 }
@@ -174,7 +168,6 @@ namespace LiteMonitor.src.SystemServices
                     { 
                         float val = s.Value.Value; 
                         if (val > 1200.0f) return null; 
-                        _cfg.UpdateMaxRecord(key, val); 
                         return val; 
                     }
                 }

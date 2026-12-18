@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using LibreHardwareMonitor.Hardware;
 
-namespace LiteMonitor.src.SystemServices
+namespace SlimMonitor.src.SystemServices
 {
     /// <summary>
     /// 硬件扫描器：负责硬件的发现、列举和命名逻辑 (主要服务于 UI 设置)
@@ -83,14 +83,6 @@ namespace LiteMonitor.src.SystemServices
         }
 
         /// <summary>
-        /// 列出所有显卡名称，供旧调用点使用。
-        /// </summary>
-        public static List<string> ListAllGpus(IComputer computer)
-        {
-            return ListAllGpuOptions(computer).Select(x => x.Label).ToList();
-        }
-
-        /// <summary>
         /// 列出所有显卡选项，Value 使用硬件 Identifier，避免同型号多显卡被合并。
         /// </summary>
         public static List<GpuOption> ListAllGpuOptions(IComputer computer)
@@ -138,19 +130,6 @@ namespace LiteMonitor.src.SystemServices
 
             // 兼容旧配置：旧版本保存的是显卡名。若同名多卡，旧值无法唯一定位，交给自动模式。
             var byName = gpus.Where(h => string.Equals(h.Name, configValue, StringComparison.OrdinalIgnoreCase)).ToList();
-            return byName.Count == 1 ? byName[0] : null;
-        }
-
-        public static GpuOption? FindGpuOptionByConfig(IComputer computer, string configValue)
-        {
-            if (string.IsNullOrWhiteSpace(configValue)) return null;
-
-            var options = ListAllGpuOptions(computer);
-            var byValue = options.FirstOrDefault(o =>
-                string.Equals(o.Value, configValue, StringComparison.OrdinalIgnoreCase));
-            if (byValue != null) return byValue;
-
-            var byName = options.Where(o => string.Equals(o.Name, configValue, StringComparison.OrdinalIgnoreCase)).ToList();
             return byName.Count == 1 ? byName[0] : null;
         }
 

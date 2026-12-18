@@ -1,7 +1,7 @@
 using System;
 using LibreHardwareMonitor.Hardware;
 
-namespace LiteMonitor.src.SystemServices
+namespace SlimMonitor.src.SystemServices
 {
     /// <summary>
     /// 传感器匹配器 (原 SensorMap.NormalizeKey)
@@ -30,33 +30,14 @@ namespace LiteMonitor.src.SystemServices
                     if (Has(name, "total") || Has(name, "package")) 
                         return "CPU.Load";
                 }
-                // [深度优化后的温度匹配逻辑]
                 if (s.SensorType == SensorType.Temperature)
                 {
-                    // 1. 黄金标准：包含这些词的通常就是我们要的
-                    if (Has(name, "package") ||  // Intel/AMD 标准
-                        Has(name, "average") ||  // LHM 聚合数据
-                        Has(name, "tctl") ||     // AMD 风扇控制温度 (最准)
-                        Has(name, "tdie") ||     // AMD 核心硅片温度
-                        Has(name, "ccd") ||       // AMD 核心板
-                        Has(name, "cores"))     // 通用核心温度
-                    {
+                    if (Has(name, "distance") || Has(name, "tjmax") || Has(name, "soc") ||
+                        Has(name, "vrm") || Has(name, "fan") || Has(name, "pump") ||
+                        Has(name, "liquid") || Has(name, "coolant")) return null;
+                    if (Has(name, "package") || Has(name, "average") || Has(name, "tctl") ||
+                        Has(name, "tdie") || Has(name, "ccd") || Has(name, "cpu") || Has(name, "core"))
                         return "CPU.Temp";
-                    }
-
-                    // 2. 银牌标准：通用名称兜底 (修复 AMD 7840HS 等移动端 CPU)
-                    // 必须严格排除干扰项 (如 SOC, VRM, Pump 等)
-                    if ((Has(name, "cpu") || Has(name, "core")) && 
-                        !Has(name, "soc") &&     // 排除核显/片上系统
-                        !Has(name, "vrm") &&     // 排除供电
-                        !Has(name, "fan") &&     // 排除风扇(虽类型不同，但防名字干扰)
-                        !Has(name, "pump") &&    // 排除水泵
-                        !Has(name, "liquid") &&  // 排除水冷液
-                        !Has(name, "coolant") && // 排除冷却液
-                        !Has(name, "distance"))  // 排除 "Distance to TjMax"
-                    {
-                        return "CPU.Temp";
-                    }
                 }
                 if (s.SensorType == SensorType.Power && (Has(name, "package") || Has(name, "cores"))) return "CPU.Power";
                 // [New] CPU Voltage

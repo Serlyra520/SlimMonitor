@@ -1,10 +1,10 @@
-﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿using LiteMonitor.src.Core;
+using SlimMonitor.src.Core;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 
-namespace LiteMonitor
+namespace SlimMonitor
 {
     /// <summary>
     /// 单个组的布局信息（名称 + 块区域 + 子项）
@@ -32,24 +32,48 @@ namespace LiteMonitor
 
         public UILayout(Theme t) { _t = t; }
 
-        /// <summary>
-        /// 计算所有布局：将数学计算完全封装在此，Renderer 只有绘制逻辑
-        /// </summary>
-        public int Build(List<GroupLayoutInfo> groups)
+        public int PanelWidth { get; private set; }
+
+        // 每列保留同一组的全部指标。以单列宽度计算可用列数，屏幕变窄时自动收列。
+        public int Build(List<GroupLayoutInfo> groups, int barHeight = 4, int columns = 1, int availableWidth = int.MaxValue)
         {
-            // ★★★ [优化] 获取缩放系数，修正硬编码像素在 高DPI 下过小的问题 ★★★
+            int width = Math.Max(1, _t.Layout.Width);
+            int count = Math.Max(1, Math.Min(Math.Min(groups.Count, columns), availableWidth / width));
+            PanelWidth = count * width;
+            int full = BuildColumn(groups, barHeight, 0, groups.Count, 0);
+            if (count == 1) return full;
+
+            // 按实际高度寻找分栏点，避免指标多的组全部挤在同一列。
+            int height = 0, start = 0;
+            for (int i = 0; i < count; i++)
+            {
+                int remaining = count - i;
+                int top = groups[start].Bounds.Top;
+                int target = top + (groups[^1].Bounds.Bottom - top) / remaining;
+                int end = remaining == 1 ? groups.Count : start + 1;
+                while (end < groups.Count - remaining + 1 &&
+                       Math.Abs(groups[end].Bounds.Bottom - target) <= Math.Abs(groups[end - 1].Bounds.Bottom - target))
+                    end++;
+                height = Math.Max(height, BuildColumn(groups, barHeight, start, end, i * width));
+                start = end;
+            }
+            return height;
+        }
+
+        private int BuildColumn(List<GroupLayoutInfo> groups, int barHeight, int start, int end, int offset)
+        {
             float s = _t.Layout.LayoutScale; 
             if (s <= 0) s = 1.0f;
 
             // 将写死的像素值进行缩放
             int innerPad = (int)(10 * s);      // 原本是 10
             int innerPadTotal = innerPad * 2;  // 原本是 20
-            int barMinH = (int)(4 * s);        // 原本是 6
+            int barH = (int)Math.Round(Math.Clamp(barHeight, 0, 8) * s);
             int barBotGap = (int)(3 * s);      // 原本是 3
 
             // ★★★ [视觉补偿] x 减去 1px ★★★
             // 修复“左边距比右边宽”的视觉问题（平衡 GDI+ 文本左侧留白）
-            int x = _t.Layout.Padding - 1; 
+            int x = offset + _t.Layout.Padding - 1;
 
             int y = _t.Layout.Padding;
             int w = _t.Layout.Width - _t.Layout.Padding * 2;
@@ -57,15 +81,17 @@ namespace LiteMonitor
 
             // 1. 主标题占位
             string title = LanguageManager.T("Title");
-            if (!string.IsNullOrEmpty(title) && title != "Title")
-                y += rowH + _t.Layout.Padding;
+            if (_t.Layout.ShowTitle && !string.IsNullOrEmpty(title) && title != "Title")
+                y += _t.FontTitle.Height + (int)(10 * s);
+            int labelSpace = _t.Layout.ShowGroups ? _t.FontGroup.Height + _t.Layout.GroupTitleOffset : 0;
+            y += labelSpace;
 
             // 2. [移除] 旧版 Dashboard 布局逻辑 (已整合进分组循环)
             // ==========================================================================================
             // if (Dashboard == null) Dashboard = new DashboardInfo(); ...
             
             // 3. 遍历分组
-            for (int idx = 0; idx < groups.Count; idx++)
+            for (int idx = start; idx < end; idx++)
             {
                 var g = groups[idx];
                 
@@ -164,12 +190,11 @@ namespace LiteMonitor
                         it.Bounds = new Rectangle(x, itemY, w, rowH);
                         var inner = new Rectangle(x + innerPad, itemY, w - innerPadTotal, rowH);
                         
-                        int topH = (int)(inner.Height * 0.60);
+                        int topH = barH == 0 ? inner.Height : Math.Max(1, inner.Height - barH - 2 * barBotGap);
                         var topRect = new Rectangle(inner.X, inner.Y, inner.Width, topH);
                         it.LabelRect = topRect;
                         it.ValueRect = topRect;
 
-                        int barH = Math.Max(barMinH, (int)(inner.Height * 0.23));
                         int barY = inner.Bottom - barH - barBotGap;
                         it.BarRect = new Rectangle(inner.X, barY, inner.Width, barH);
 
@@ -194,8 +219,8 @@ namespace LiteMonitor
                 g.Bounds = new Rectangle(x, y, w, groupHeight);
 
                 // 4. 移动 Y 轴到下一组
-                if (idx < groups.Count - 1)
-                    y += groupHeight + _t.Layout.GroupSpacing + _t.Layout.GroupBottom;
+                if (idx < end - 1)
+                    y += groupHeight + Math.Max(labelSpace, _t.Layout.GroupSpacing) + _t.Layout.GroupBottom;
                 else
                     y += groupHeight; 
             }

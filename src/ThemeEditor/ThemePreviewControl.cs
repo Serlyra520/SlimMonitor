@@ -1,241 +1,91 @@
-using System;
-using System.Buffers;
-using System.Collections.Generic;
-using System.Drawing;
-using System.Windows.Forms;
-using LiteMonitor.src.Core;
+using SlimMonitor.src.Core;
+using SlimMonitor.src.UI.Controls;
 
-namespace LiteMonitor.ThemeEditor
+namespace SlimMonitor.ThemeEditor;
+
+internal sealed class ThemePreviewControl : Panel
 {
-    /// <summary>
-    /// 实时预览控件（独立于 LiteMonitor 主程序）
-    /// - 使用 Mock 数据
-    /// - 使用 UILayout + UIRenderer 渲染
-    /// - 背景 + 边框 + DPI 处理
-    /// </summary>
-    public class ThemePreviewControl : Panel
+    private readonly Settings _cfg;
+    private readonly List<GroupLayoutInfo> _groups;
+    private readonly Dictionary<string, MetricItem> _samples;
+    private readonly Panel _display = new BufferedPanel();
+    private Theme? _theme;
+    private bool _canvas;
+
+    public ThemePreviewControl(Settings cfg)
     {
-        private Theme? _theme;
-        private UILayout? _layout;
-        private readonly List<GroupLayoutInfo> _groups = new();
-        private float _dpiScale = 1.0f;
-        
-        // ★★★ 新增：复用 Bitmap，避免每次 OnPaint 都创建 ★★★
-        private Bitmap? _cachedBitmap;
-        private Size _lastSize;
-
-        public ThemePreviewControl()
+        _cfg = cfg;
+        _canvas = cfg.CanvasActive;
+        _samples = Samples(cfg);
+        _groups = cfg.MonitorItems.Where(i => i.VisibleInPanel).OrderBy(i => i.SortIndex)
+            .GroupBy(i => i.UIGroup).Select(group => new GroupLayoutInfo(group.Key,
+                group.Select(i => _samples[i.Key]).ToList())
+                { Label = cfg.GroupAliases.GetValueOrDefault(group.Key, LanguageManager.T("Groups." + group.Key)) }).ToList();
+        BackColor = UIColors.NavHover;
+        AutoScroll = true;
+        Controls.Add(_display);
+        _display.Paint += (_, e) =>
         {
-            DoubleBuffered = true;
-            BackColor = Color.White;
-            BorderStyle = BorderStyle.FixedSingle;
-            
-            // DPI 缩放支持 - 手动计算内边距
-            using (Graphics g = CreateGraphics())
+            if (_theme == null) return;
+            if (_canvas) CanvasRenderer.Draw(e.Graphics, _cfg.Canvas, _theme, _theme.Layout.LayoutScale, _samples);
+            else UIRenderer.Render(e.Graphics, _groups, _theme);
+        };
+        Resize += (_, _) => CenterPreview();
+    }
+
+    internal static Dictionary<string, MetricItem> Samples(Settings cfg)
+    {
+        var samples = new Dictionary<string, MetricItem>();
+        foreach (var item in cfg.MonitorItems)
+        {
+            float value = MetricUtils.GetType(item.Key) switch
             {
-                _dpiScale = g.DpiX / 96f;
-                Padding = new Padding((int)(5 * _dpiScale));
-            }
-        }
-
-        /// <summary>
-        /// 编辑器传入主题
-        /// </summary>
-        public void SetTheme(Theme theme)
-        {
-            _theme = theme;
-            
-            // 创建DPI缩放后的主题副本用于预览
-            var scaledTheme = CreateScaledTheme(theme);
-            _layout = new UILayout(scaledTheme);
-
-            BuildMockData();
-            Invalidate();
-        }
-
-        /// <summary>
-        /// 创建DPI缩放后的主题副本
-        /// </summary>
-        private Theme CreateScaledTheme(Theme original)
-        {
-            var scaled = new Theme
-            {
-                Name = original.Name,
-                FontTitle = original.FontTitle,
-                FontGroup = original.FontGroup,
-                FontItem = original.FontItem,
-                FontValue = original.FontValue,
-                Color = original.Color,
-                Layout = new LayoutConfig
-                {
-                    Width = (int)(original.Layout.Width * _dpiScale),
-                    Padding = (int)(original.Layout.Padding * _dpiScale),
-                    RowHeight = (int)(original.Layout.RowHeight * _dpiScale),
-                    ItemGap = (int)(original.Layout.ItemGap * _dpiScale),
-                    GroupPadding = (int)(original.Layout.GroupPadding * _dpiScale),
-                    GroupSpacing = (int)(original.Layout.GroupSpacing * _dpiScale),
-                    GroupBottom = (int)(original.Layout.GroupBottom * _dpiScale),
-                    GroupRadius = (int)(original.Layout.GroupRadius * _dpiScale),
-                    GroupTitleOffset = (int)(original.Layout.GroupTitleOffset * _dpiScale),
-                    CornerRadius = (int)(original.Layout.CornerRadius * _dpiScale)
-                }
+                MetricType.Temperature => 47, MetricType.Frequency => 3600,
+                MetricType.DataSpeed => item.Key.EndsWith("Up") || item.Key.EndsWith("Write") ? 384000 : 12300000,
+                MetricType.RPM => 1250, MetricType.FPS => 120, _ => item.Key == "GPU.Load" ? 28 : 42
             };
-            
-            return scaled;
-        }
-
-        /// <summary>
-        /// 构造 Mock 数据用于预览
-        /// </summary>
-        private void BuildMockData()
-        {
-            _groups.Clear();
-
-            _groups.Add(new GroupLayoutInfo("CPU", new()
+            var metric = new MetricItem { Key = item.Key, Label = item.DefaultLabel,
+                BoundConfig = item, Value = value, DisplayValue = value };
+            if (item.Key.StartsWith("DASH.")) metric.TextValue = item.Key switch
             {
-                new MetricItem { Key = "CPU.Load", Value = 23, DisplayValue = 23, Label = "CPU 使用率" },
-                new MetricItem { Key = "CPU.Temp", Value = 65, DisplayValue = 65, Label = "CPU 温度" }
-            }));
-
-            _groups.Add(new GroupLayoutInfo("GPU", new()
-            {
-                new MetricItem { Key = "GPU.Load", Value = 90, DisplayValue = 90, Label = "GPU 使用率" },
-                new MetricItem { Key = "GPU.Temp", Value = 65, DisplayValue = 65, Label = "GPU 温度" },
-                new MetricItem { Key = "GPU.VRAM", Value = 41, DisplayValue = 41, Label = "VRAM 占用" }
-            }));
-
-            _groups.Add(new GroupLayoutInfo("MEM", new()
-            {
-                new MetricItem { Key = "MEM.Load", Value = 68, DisplayValue = 68, Label = "内存占用" }
-            }));
-
-            _groups.Add(new GroupLayoutInfo("DISK", new()
-            {
-                new MetricItem { Key = "DISK.Read", Value = 1024 * 500, Label = "磁盘读取" },
-                new MetricItem { Key = "DISK.Write", Value = 1024 * 3320, Label = "磁盘写入" }
-            }));
-
-            _groups.Add(new GroupLayoutInfo("NET", new()
-            {
-                new MetricItem { Key = "NET.Up", Value = 1024 * 80, Label = "上传速度" },
-                new MetricItem { Key = "NET.Down", Value = 1024 * 38000, Label = "下载速度" }
-            }));
-
-            if (_layout != null)
-                _layout.Build(_groups);
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            base.OnPaint(e);
-
-            if (_theme == null || _layout == null)
-                return;
-
-            e.Graphics.Clear(Color.FromArgb(245, 245, 245));
-
-            Rectangle content = new Rectangle(
-                Padding.Left,
-                Padding.Top,
-                Width - Padding.Left - Padding.Right,
-                Height - Padding.Top - Padding.Bottom
-            );
-
-            if (content.Width <= 0 || content.Height <= 0) return;
-
-            try
-            {
-                var previewTheme = CreatePreviewTheme(_theme, content.Width);
-                var previewLayout = new UILayout(previewTheme);
-                int h = previewLayout.Build(_groups);
-                
-                int bmpH = Math.Max(1, h);
-                var requiredSize = new Size(previewTheme.Layout.Width, bmpH);
-
-                // ★★★ 核心优化：复用 Bitmap 而非每次新建 ★★★
-                if (_cachedBitmap == null || _lastSize != requiredSize)
-                {
-                    _cachedBitmap?.Dispose();
-                    _cachedBitmap = new Bitmap(requiredSize.Width, requiredSize.Height);
-                    _lastSize = requiredSize;
-                }
-
-                using (Graphics gBmp = Graphics.FromImage(_cachedBitmap))
-                {
-                    gBmp.Clear(Color.Transparent); // 清空上次内容
-                    gBmp.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                    gBmp.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-                    gBmp.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
-
-                    UIRenderer.Render(gBmp, _groups, previewTheme);
-                }
-
-                e.Graphics.DrawImageUnscaled(_cachedBitmap, content.X, content.Y);
-            }
-            catch (Exception ex)
-            {
-                e.Graphics.DrawString(
-                    $"Render Error:\n{ex.Message}",
-                    this.Font,
-                    Brushes.Red,
-                    new PointF(5, 5)
-                );
-            }
-        }
-
-        /// <summary>
-        /// 创建适应预览控件宽度的主题副本
-        /// </summary>
-        private Theme CreatePreviewTheme(Theme original, int previewWidth)
-        {
-            var preview = new Theme
-            {
-                Name = original.Name,
-                FontTitle = original.FontTitle,
-                FontGroup = original.FontGroup,
-                FontItem = original.FontItem,
-                FontValue = original.FontValue,
-                Color = original.Color,
-                Layout = new LayoutConfig
-                {
-                    Width = (int)(240 * _dpiScale), // 固定为240像素（考虑DPI缩放）
-                    Padding = (int)(original.Layout.Padding * _dpiScale),
-                    RowHeight = (int)(original.Layout.RowHeight * _dpiScale),
-                    ItemGap = (int)(original.Layout.ItemGap * _dpiScale),
-                    GroupPadding = (int)(original.Layout.GroupPadding * _dpiScale),
-                    GroupSpacing = (int)(original.Layout.GroupSpacing * _dpiScale),
-                    GroupBottom = (int)(original.Layout.GroupBottom * _dpiScale),
-                    GroupRadius = (int)(original.Layout.GroupRadius * _dpiScale),
-                    GroupTitleOffset = (int)(original.Layout.GroupTitleOffset * _dpiScale),
-                    CornerRadius = (int)(original.Layout.CornerRadius * _dpiScale)
-                }
+                "DASH.Time" => "12:30", "DASH.Uptime" => "2 h", "DASH.IP" => "192.168.1.2", _ => "Desktop"
             };
-            
-            return preview;
+            samples[item.Key] = metric;
         }
+        return samples;
+    }
 
-        /// <summary>
-        /// 添加释放方法
-        /// </summary>
-        protected override void Dispose(bool disposing)
+    public void SetTheme(Theme source, bool canvas)
+    {
+        _canvas = canvas;
+        _theme?.DisposeFonts();
+        _theme = new Theme { Font = source.Font, Layout = source.Layout.Copy(), Color = source.Color };
+        float dpi = DeviceDpi / 96f;
+        var sizing = src.UI.Helpers.AdaptiveAppearance.Sizing(_cfg, Screen.FromControl(this).WorkingArea, dpi);
+        _theme.Scale(dpi, sizing.Scale, sizing.Text);
+        float scale = _theme.Layout.LayoutScale;
+        _theme.Layout.Width = (int)(_cfg.PanelWidth * scale);
+        if (canvas)
+            _display.Size = Size.Round(new SizeF(_cfg.Canvas.Width * scale, _cfg.Canvas.Height * scale));
+        else
         {
-            if (disposing)
-            {
-                _cachedBitmap?.Dispose();
-                _cachedBitmap = null;
-            }
-            base.Dispose(disposing);
+            var layout = new UILayout(_theme);
+            int height = layout.Build(_groups, _cfg.BarHeight, _cfg.VerticalColumns, Screen.FromControl(this).WorkingArea.Width);
+            _display.Size = new Size(layout.PanelWidth, height);
         }
+        CenterPreview();
+        _display.Invalidate();
+    }
 
-        protected override void OnResize(EventArgs e)
-        {
-            base.OnResize(e);
+    private void CenterPreview()
+    {
+        _display.Location = new Point(Math.Max(0, (ClientSize.Width - _display.Width)/2) + AutoScrollPosition.X,
+            Math.Max(0, (ClientSize.Height - _display.Height)/2) + AutoScrollPosition.Y);
+    }
 
-            if (_layout != null)
-            {
-                _layout.Build(_groups);
-                Invalidate();
-            }
-        }
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _theme?.DisposeFonts();
+        base.Dispose(disposing);
     }
 }

@@ -1,24 +1,13 @@
-using LiteMonitor.src.Core;
+using SlimMonitor.src.Core;
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
-namespace LiteMonitor
+namespace SlimMonitor
 {
     public static class UIRenderer
     {
-        // ★★★ 优化：移除本地画刷缓存，改为调用 UIUtils ★★★
-        // private static readonly Dictionary<string, SolidBrush> _brushCache = new();
-        // private static SolidBrush GetBrush(string color, Theme t) { ... }
-
-        // [替换] ClearCache 方法
-        public static void ClearCache() 
-        {
-            // 委托给 UIUtils 清理
-            UIUtils.ClearBrushCache();
-        }
-
         public static void Render(Graphics g, List<GroupLayoutInfo> groups, Theme t)
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -31,7 +20,7 @@ namespace LiteMonitor
                 new Rectangle(-5, -5, (int)g.VisibleClipBounds.Width + 10, (int)g.VisibleClipBounds.Height + 10));
 
             // 2. 绘制主标题
-            DrawMainTitle(g, t);
+            if (t.Layout.ShowTitle) DrawMainTitle(g, t);
 
             // 3. 绘制各分组
             foreach (var gr in groups)
@@ -78,6 +67,7 @@ namespace LiteMonitor
             
             // 绘制圆角背景
             UIUtils.FillRoundRect(g, gr.Bounds, t.Layout.GroupRadius, ThemeManager.ParseColor(t.Color.GroupBackground));
+            if (!t.Layout.ShowGroups) return;
 
             // 绘制组标题 (CPU, GPU...)
             // ★★★ 优化：直接使用缓存的 gr.Label，不再每帧调用 LanguageManager.T ★★★
@@ -109,23 +99,20 @@ namespace LiteMonitor
         {
             if (it.Bounds == Rectangle.Empty) return;
 
-            // Label (左对齐)
-            // ★★★ 优化：直接使用缓存的 it.Label ★★★
             string label = string.IsNullOrEmpty(it.Label) ? it.Key : it.Label;
-
-            TextRenderer.DrawText(g, label, t.FontItem, it.LabelRect,
-                ThemeManager.ParseColor(t.Color.TextPrimary),
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-
-            // Value (右对齐)  传入 false 表示竖屏/普通模式
             string valText = it.GetFormattedText(false);
-            
-            
+            const TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+                TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
+            var labelRect = it.LabelRect;
+            labelRect.Width -= TextRenderer.MeasureText(g, valText, t.FontValue, Size.Empty, flags).Width + (int)(6 * t.Layout.LayoutScale);
+            if (labelRect.Width > 0)
+                TextRenderer.DrawText(g, label, t.FontItem, labelRect, ThemeManager.ParseColor(t.Color.TextPrimary), flags);
+
             Color valColor = it.GetTextColor(t);
 
             TextRenderer.DrawText(g, valText, t.FontValue, it.ValueRect,
                 valColor,
-                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                flags | TextFormatFlags.Right);
 
             // Bar - 注意：这里调用的是 UIUtils.DrawBar，它现在已经使用了优化的画刷逻辑
             UIUtils.DrawBar(g, it, t);
@@ -146,13 +133,7 @@ namespace LiteMonitor
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.NoPadding);
 
             // Value (居中底部)
-            // ★★★ [优化]：如果用户使用了自定义单位 (HasCustomUnit)，则跳过窄屏自动精简逻辑 ★★★
-            // 原逻辑：if (narrow) valText = FormatHorizontalValue(...)
-            bool narrow = t.Layout.Width < 240 * t.Layout.LayoutScale;
-            string valText = it.GetFormattedText(narrow);
-            
-
-
+            string valText = it.GetFormattedText(false);
             Color valColor = it.GetTextColor(t);
 
             TextRenderer.DrawText(g, valText, t.FontValue, it.ValueRect,
@@ -177,7 +158,6 @@ namespace LiteMonitor
             string text = it.GetFormattedText(false);
             
             // ★★★ 修改：字体使用 FontItem (与标签一致)，颜色保持 ValueSafe ★★★
-            // [Fix] Use GetTextColor(t) to respect Plugin Color Override
             Color valColor = it.GetTextColor(t);
             TextRenderer.DrawText(g, text, t.FontItem, it.ValueRect,
                 valColor, 

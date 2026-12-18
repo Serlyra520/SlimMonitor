@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 
-namespace LiteMonitor.src.Core
+namespace SlimMonitor.src.Core
 {
     public static class LanguageManager
     {
@@ -13,39 +13,30 @@ namespace LiteMonitor.src.Core
         // ★★★ 1. 新增：用户自定义覆盖字典 ★★★
         private static Dictionary<string, string> _overrides = new();
 
-        private static string LangDir
+        internal static string Normalize(string? language)
         {
-            get
-            {
-                var dir = Path.Combine(AppContext.BaseDirectory, "resources/lang");
-                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                return dir;
-            }
+            var code = string.IsNullOrWhiteSpace(language)
+                ? System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName : language.Trim();
+            return code.Equals("zh", StringComparison.OrdinalIgnoreCase) ||
+                   code.StartsWith("zh-", StringComparison.OrdinalIgnoreCase) ||
+                   code.StartsWith("zh_", StringComparison.OrdinalIgnoreCase) ? "zh" : "en";
         }
 
         public static void Load(string langCode)
         {
-            // [优化] 如果请求的语言与当前已加载语言一致，且字典不为空，则跳过加载
-            // 使用 OrdinalIgnoreCase 忽略大小写差异 (如 "zh" vs "ZH")
-            if (string.Equals(CurrentLang, langCode, StringComparison.OrdinalIgnoreCase) && _texts.Count > 0)
-            {
-                return;
-            }
+            langCode = Normalize(langCode);
+            if (CurrentLang == langCode && _texts.Count != 0) return;
 
             try
             {
-                var path = Path.Combine(LangDir, $"{langCode}.json");
-                if (!File.Exists(path))
-                {
-                    Console.WriteLine($"[LanguageManager] Missing lang file: {langCode}.json");
-                    return;
-                }
-                var json = File.ReadAllText(path);
-                using var doc = JsonDocument.Parse(json);
+                var path = Path.Combine(AppContext.BaseDirectory, "resources", "lang", langCode + ".json");
+                using var doc = JsonDocument.Parse(File.ReadAllText(path));
                 _texts = Flatten(doc.RootElement);
+                System.Globalization.CultureInfo.CurrentUICulture =
+                    System.Globalization.CultureInfo.GetCultureInfo(langCode == "zh" ? "zh-CN" : "en-US");
                 CurrentLang = langCode;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
             {
                 Console.WriteLine($"[LanguageManager] Load failed: {ex.Message}");
             }

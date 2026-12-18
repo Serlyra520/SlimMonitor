@@ -5,11 +5,11 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using LiteMonitor.src.Core;
-using LiteMonitor.src.Core.Actions;
-using LiteMonitor.src.SystemServices;
+using SlimMonitor.src.Core;
+using SlimMonitor.src.Core.Actions;
+using SlimMonitor.src.SystemServices;
 
-namespace LiteMonitor.src.UI.Helpers
+namespace SlimMonitor.src.UI.Helpers
 {
     /// <summary>
     /// 主窗口业务助手 (Business Helper)
@@ -26,14 +26,14 @@ namespace LiteMonitor.src.UI.Helpers
         // 自动隐藏相关
         private System.Windows.Forms.Timer? _autoHideTimer;
         private System.Windows.Forms.Timer? _topMostTimer;
-        private bool _isHidden = false;
-        private readonly int _hideWidth = 4;
-        private readonly int _hideThreshold = 10;
-        private enum DockEdge { None, Left, Right, Top, Bottom }
-        private DockEdge _dock = DockEdge.None;
-        private DateTime _keepVisibleUntil = DateTime.MinValue;
+        private const int IdlePoll = 90;
+        private const int SlideMs = 150;
+        private Point _shown, _from, _to;
+        private long _slideStart, _leaveAt, _keepVisibleUntil;
+        private bool _moving, _isHidden;
+        public bool IsHidden => _isHidden || _moving;
+        private int SnapDistance => Math.Max(6, _form.DeviceDpi / 10);
 
-        public bool IsHidden => _isHidden;
         public bool IsDragging { get; set; } = false;
 
         public MainFormBizHelper(Form form, Settings cfg, UIController ui, MainFormWinHelper winHelper)
@@ -57,99 +57,116 @@ namespace LiteMonitor.src.UI.Helpers
         // =================================================================
         public void StartTimer()
         {
-            _autoHideTimer ??= new System.Windows.Forms.Timer { Interval = 250 };
+            _autoHideTimer ??= new System.Windows.Forms.Timer { Interval = IdlePoll };
             _autoHideTimer.Tick -= AutoHideTick;
             _autoHideTimer.Tick += AutoHideTick;
             _autoHideTimer.Start();
         }
 
-        public void StopTimer() => _autoHideTimer?.Stop();
+        public void StopTimer()
+        {
+            _autoHideTimer?.Stop();
+            if (IsHidden) ForceShow();
+        }
 
-        public void KeepVisible(double seconds) => _keepVisibleUntil = DateTime.Now.AddSeconds(seconds);
+        public void KeepVisible(double seconds) => _keepVisibleUntil = Environment.TickCount64 + (long)(seconds * 1000);
 
         public void ForceShow()
         {
-            if (_isHidden)
-            {
-                _isHidden = false;
-                _dock = DockEdge.None;
-                ClampToScreen(force: true); // 强制拉回
-            }
-            KeepVisible(3.0);
+            if (IsHidden) _form.Location = _shown;
+            CancelSlide();
+            ClampToScreen(force: true);
+            KeepVisible(3);
         }
 
-        private void AutoHideTick(object? sender, EventArgs e) => CheckAutoHide();
-
-        private void StartTopMostTimer()
+        private void CancelSlide()
         {
-            _topMostTimer ??= new System.Windows.Forms.Timer { Interval = 10000 };
+            _moving = _isHidden = false;
+            _leaveAt = 0;
+            if (_autoHideTimer != null) _autoHideTimer.Interval = IdlePoll;
+        }
+
+        public void DragTo(Point cursor, Point grab)
+        {
+            var pos = new Point(cursor.X - grab.X, cursor.Y - grab.Y);
+            if (_cfg.SnapToEdges)
+                pos = OverlayDock.Snap(new Rectangle(pos, _form.Size), Screen.FromPoint(cursor).WorkingArea, SnapDistance);
+            if (_form.Location != pos) _form.Location = pos;
+        }
+
+        private void Slide(Point target, bool hide, long now)
+        {
+            _from = _form.Location;
+            _to = target;
+            _slideStart = now;
+            _moving = SystemInformation.IsMenuAnimationEnabled && _from != target;
+            _isHidden = hide;
+            _leaveAt = 0;
+            _autoHideTimer!.Interval = _moving ? 15 : IdlePoll;
+            if (!_moving) _form.Location = target;
+        }
+
+        public void StartTopMostTimer()
+        {
+            _topMostTimer ??= new System.Windows.Forms.Timer();
             _topMostTimer.Tick -= TopMostTick;
             _topMostTimer.Tick += TopMostTick;
-            _topMostTimer.Start();
+            _topMostTimer.Interval = Math.Clamp(_cfg.OverlayRecoverySeconds, 1, 60) * 1000;
+            _topMostTimer.Enabled = _cfg.TopMost && _cfg.OverlayRecoverySeconds > 0;
         }
 
         private void TopMostTick(object? sender, EventArgs e)
         {
-            if (!_form.Visible) return;
+            if (!_cfg.TopMost || _cfg.HideMainForm || !_winHelper.CanInteract ||
+                IsDragging || _form.ContextMenuStrip?.Visible == true) return;
 
-            if (_cfg.TopMost)
-            {
-                if (!_winHelper.IsTopMostStyleApplied())
-                {
-                    _winHelper.RefreshTopMost(true, forceReinsert: true);
-                }
-            }
-            else if (_winHelper.IsTopMostStyleApplied())
-            {
-                _winHelper.RefreshTopMost(false);
-            }
+            if (!_form.Visible) _form.Show();
+            if (_form.WindowState == FormWindowState.Minimized) _form.WindowState = FormWindowState.Normal;
+            if (!IsHidden && !Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(_form.Bounds)))
+                RestorePos();
+
+            if (!_winHelper.IsTopMostStyleApplied() || _winHelper.IsCovered())
+                _winHelper.RefreshTopMost(true);
         }
 
-        private void CheckAutoHide()
+        private void AutoHideTick(object? sender, EventArgs e)
         {
-            if (!_cfg.AutoHide) return;
-            if (!_form.Visible) return;
-            if (IsDragging || _form.ContextMenuStrip?.Visible == true) return;
-            if (DateTime.Now < _keepVisibleUntil) return;
-
-            var center = new Point(_form.Left + _form.Width / 2, _form.Top + _form.Height / 2);
-            var screen = Screen.FromPoint(center);
-            var area = screen.WorkingArea;
-            var cursor = Cursor.Position;
-
-            bool nearLeft = _form.Left <= area.Left + _hideThreshold;
-            bool nearRight = area.Right - _form.Right <= _hideThreshold;
-            bool nearTop = _form.Top <= area.Top + _hideThreshold;
-
-            bool shouldHide = nearLeft || nearRight || nearTop;
-
-            // 靠边 -> 隐藏
-            if (!_isHidden && shouldHide && !_form.Bounds.Contains(cursor))
+            if (!_cfg.AutoHide || !_form.Visible || !_winHelper.CanInteract || IsDragging || _form.ContextMenuStrip?.Visible == true)
             {
-                if (nearRight) { _form.Left = area.Right - _hideWidth; _dock = DockEdge.Right; }
-                else if (nearLeft) { _form.Left = area.Left - (_form.Width - _hideWidth); _dock = DockEdge.Left; }
-                else if (nearTop) { _form.Top = area.Top - (_form.Height - _hideWidth); _dock = DockEdge.Top; }
-                _isHidden = true;
+                _leaveAt = 0;
                 return;
             }
-
-            // 鼠标靠近 -> 弹出
-            if (_isHidden)
+            long now = Environment.TickCount64;
+            var mouse = Cursor.Position;
+            bool inside = _form.Bounds.Contains(mouse);
+            if (_isHidden && inside) Slide(_shown, false, now);
+            if (_moving)
             {
-                const int hoverBand = 30;
-                bool isMouseOnHiddenPanel = false;
-
-                if (_dock == DockEdge.Right) isMouseOnHiddenPanel = cursor.X >= area.Right - _hideWidth && cursor.Y >= _form.Top && cursor.Y <= _form.Top + _form.Height;
-                else if (_dock == DockEdge.Left) isMouseOnHiddenPanel = cursor.X <= area.Left + _hideWidth && cursor.Y >= _form.Top && cursor.Y <= _form.Top + _form.Height;
-                else if (_dock == DockEdge.Top) isMouseOnHiddenPanel = cursor.Y <= area.Top + _hideWidth && cursor.X >= _form.Left && cursor.X <= _form.Left + _form.Width;
-
-                if (isMouseOnHiddenPanel)
+                double progress = (now - _slideStart) / (double)SlideMs;
+                _form.Location = OverlayDock.Interpolate(_from, _to, progress);
+                if (progress >= 1)
                 {
-                    if (_dock == DockEdge.Right && cursor.X >= area.Right - hoverBand) { _form.Left = area.Right - _form.Width; _isHidden = false; _dock = DockEdge.None; }
-                    else if (_dock == DockEdge.Left && cursor.X <= area.Left + hoverBand) { _form.Left = area.Left; _isHidden = false; _dock = DockEdge.None; }
-                    else if (_dock == DockEdge.Top && cursor.Y <= area.Top + hoverBand) { _form.Top = area.Top; _isHidden = false; _dock = DockEdge.None; }
+                    _moving = false;
+                    _autoHideTimer!.Interval = IdlePoll;
+                    if (!_isHidden) KeepVisible(.35);
                 }
+                return;
             }
+            if (_isHidden || inside || now < _keepVisibleUntil)
+            {
+                _leaveAt = 0;
+                return;
+            }
+            if (_leaveAt == 0) _leaveAt = now;
+            if (now - _leaveAt < 220) return;
+            var area = Screen.FromControl(_form).WorkingArea;
+            if (Math.Min(Math.Min(Math.Abs(_form.Left - area.Left), Math.Abs(_form.Right - area.Right)),
+                Math.Min(Math.Abs(_form.Top - area.Top), Math.Abs(_form.Bottom - area.Bottom))) > SnapDistance) return;
+            var target = OverlayDock.Target(_form.Bounds, area, Screen.AllScreens.Select(s => s.Bounds),
+                SnapDistance, Math.Max(4, _form.DeviceDpi / 20));
+            if (target.Edge == DockEdge.None) return;
+            _shown = _form.Location;
+            Slide(target.Hidden, true, now);
         }
 
         // =================================================================
@@ -158,7 +175,13 @@ namespace LiteMonitor.src.UI.Helpers
         private void InitTray()
         {
             try { _tray.Icon = Properties.Resources.AppIcon ?? _form.Icon; } catch { _tray.Icon = _form.Icon; }
-            _tray.Text = "LiteMonitor";
+            _tray.Text = "SlimMonitor";
+            _tray.BalloonTipClicked += (_, _) =>
+            {
+                if (_updateTip) SystemActions.OpenUrl(ReleaseUpdates.Releases);
+                _updateTip = false;
+            };
+            _tray.BalloonTipClosed += (_, _) => _updateTip = false;
             _tray.Visible = !_cfg.HideTrayIcon;
 
             RebuildMenus();
@@ -190,11 +213,21 @@ namespace LiteMonitor.src.UI.Helpers
                 _form.ContextMenuStrip = null;
             }
             _form.ContextMenuStrip = MenuManager.Build((MainForm)_form, _cfg, _ui);
-            UIUtils.ClearBrushCache();
+
+        }
+
+        private bool _updateTip;
+        internal void NotifyUpdate(string tag)
+        {
+            if (_form.ContextMenuStrip?.Visible != true) RebuildMenus();
+            if (!_tray.Visible) return;
+            _updateTip = true;
+            _tray.ShowBalloonTip(8000, "SlimMonitor " + tag, LanguageManager.T("Updates.Tip"), ToolTipIcon.Info);
         }
 
         public void ShowNotification(string title, string text, ToolTipIcon icon)
         {
+            _updateTip = false;
             if (_tray.Visible) _tray.ShowBalloonTip(5000, title, text, icon);
         }
 
@@ -209,9 +242,11 @@ namespace LiteMonitor.src.UI.Helpers
             try
             {
                 // 记录旧模式
+                if (IsHidden) ForceShow();
                 bool oldMode = _cfg.HorizontalMode;
                 
-                _cfg.HorizontalMode = !oldMode;
+                _cfg.UseCanvas = !_cfg.UseCanvas;
+                HardwareMonitor.Instance?.RefreshHardwareConfig();
                 _cfg.Save();
                 
                 // ★ 统一使用 AppActions，传入旧模式以触发自动居中
@@ -225,6 +260,7 @@ namespace LiteMonitor.src.UI.Helpers
 
         public void SavePos()
         {
+            if (IsHidden) return;
             ClampToScreen(force: false);
             var center = new Point(_form.Left + _form.Width / 2, _form.Top + _form.Height / 2);
             var scr = Screen.FromPoint(center);
@@ -236,67 +272,29 @@ namespace LiteMonitor.src.UI.Helpers
 
         public void RestorePos()
         {
-            Screen? savedScreen = null;
-            if (!string.IsNullOrEmpty(_cfg.ScreenDevice))
-            {
-                savedScreen = Screen.AllScreens.FirstOrDefault(s => s.DeviceName == _cfg.ScreenDevice);
-            }
+            var saved = Screen.AllScreens.FirstOrDefault(s => s.DeviceName == _cfg.ScreenDevice);
+            var area = (saved ?? Screen.FromControl(_form)).WorkingArea;
+            var pos = _cfg.Position;
+            if (pos == new Point(-1, -1) || (saved == null && !area.IntersectsWith(new Rectangle(pos, _form.Size))))
+                pos = new Point(area.Right - _form.Width - 50, area.Top + (area.Height - _form.Height) / 2);
 
-            if (savedScreen != null)
-            {
-                var area = savedScreen.WorkingArea;
-                int x = _cfg.Position.X;
-                int y = _cfg.Position.Y;
-                SetSafeLocation(area, x, y);
-                
-                // [Fix #288] 恢复位置后，重置隐藏状态，并让 Timer 重新接管
-                // 防止之前是 Hidden 状态，恢复后 Location 变了但 _isHidden 仍为 true，导致自动隐藏逻辑失效
-                _isHidden = false;
-                _dock = DockEdge.None;
-                KeepVisible(0.5); // 短暂保持可见，让用户确认位置，随后由 Timer 自动隐藏
-            }
-            else
-            {
-                var screen = Screen.FromControl(_form);
-                var area = screen.WorkingArea;
-                if (_cfg.Position.X >= 0) _form.Location = _cfg.Position;
-                else
-                {
-                    int x = area.Right - _form.Width - 50; 
-                    int y = area.Top + (area.Height - _form.Height) / 2;
-                    _form.Location = new Point(x, y);
-                }
-            }
+            CancelSlide();
+            SetSafeLocation(area, pos.X, pos.Y);
+            KeepVisible(3);
         }
 
         public void ClampToScreen(bool force = false)
         {
             if (!_cfg.ClampToScreen && !force) return;
 
-            var area = Screen.FromControl(_form).WorkingArea;
-            int x = _form.Left;
-            int y = _form.Top;
-
-            // 修复逻辑：
-            // 如果启用了自动隐藏，允许窗口稍微贴边，而不是强制弹开
-            // 只有当窗口完全跑出屏幕外时，才强制拉回
-            // 之前的 margin = _hideThreshold + 1 逻辑会导致：用户刚拖到边缘想隐藏，就被弹回来了
-
-            if (x < area.Left) x = area.Left;
-            if (x + _form.Width > area.Right) x = area.Right - _form.Width;
-            if (y < area.Top) y = area.Top;
-            if (y + _form.Height > area.Bottom) y = area.Bottom - _form.Height;
-
-            _form.Location = new Point(x, y);
+            SetSafeLocation(Screen.FromControl(_form).WorkingArea, _form.Left, _form.Top);
         }
 
         private void SetSafeLocation(Rectangle area, int x, int y)
         {
-            if (x < area.Left) x = area.Left;
-            if (y < area.Top) y = area.Top;
-            if (x + _form.Width > area.Right) x = area.Right - _form.Width;
-            if (y + _form.Height > area.Bottom) y = area.Bottom - _form.Height;
-            _form.Location = new Point(x, y);
+            _form.Location = new Point(
+                Math.Clamp(x, area.Left, Math.Max(area.Left, area.Right - _form.Width)),
+                Math.Clamp(y, area.Top, Math.Max(area.Top, area.Bottom - _form.Height)));
         }
 
         // =================================================================
@@ -309,8 +307,6 @@ namespace LiteMonitor.src.UI.Helpers
                 case 1: OpenTaskManager(); break;
                 case 2: OpenSettings(); break;
                 case 3: OpenTrafficHistory(); break;
-                case 4: CleanMemory(); break;
-                case 5: WebActions.OpenWebMonitor(_cfg); break;
                 case 0: default: ToggleLayoutMode(); break;
             }
         }
@@ -332,48 +328,8 @@ namespace LiteMonitor.src.UI.Helpers
             new TrafficHistoryForm(_cfg).Show();
         }
 
-        public async void CleanMemory()
-        {
-            try { using (var form = new CleanMemoryForm()) await form.StartCleaningAsync(); } catch { }
-        }
 
         // =================================================================
-        // 启动流程
-        // =================================================================
-        public async Task RunStartupChecksAsync()
-        {
-            try
-            {
-                if (HardwareMonitor.Instance != null) await HardwareMonitor.Instance.SmartCheckDriver();
-                await UpdateChecker.CheckAsync();
-                CheckUpdateSuccess();
-
-                // 如果发现新版本，重新构建菜单以显示“发现新版本”按钮
-                if (UpdateChecker.IsUpdateFound)
-                {
-                    _form.BeginInvoke(new Action(() => RebuildMenus()));
-                }
-
-                // [Fix] 再次确认窗口属性（置顶、穿透），作为启动后的二次校验，确保功能与 UI 勾选一致
-                _form.BeginInvoke(new Action(() => {
-                    Core.Actions.AppActions.ApplyWindowAttributes(_cfg, (MainForm)_form);
-                }));
-            }
-            catch { }
-        }
-
-        private void CheckUpdateSuccess()
-        {
-            string tokenPath = Path.Combine(AppContext.BaseDirectory, "update_success");
-            if (File.Exists(tokenPath))
-            {
-                try { File.Delete(tokenPath); } catch { }
-                string title = "⚡️LiteMonitor_v" + UpdateChecker.GetCurrentVersion();
-                string content = _cfg.Language == "zh" ? "🎉 软件已成功更新到最新版本！" : "🎉 Software updated to latest version!";
-                ShowNotification(title, content, ToolTipIcon.Info);
-            }
-        }
-
         public void Dispose()
         {
             _tray.Visible = false;

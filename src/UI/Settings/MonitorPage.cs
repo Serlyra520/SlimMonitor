@@ -1,563 +1,414 @@
-using System;
-using System.Collections.Generic;
-using System.Drawing;
-using System.Linq;
-using System.Text.Json;
-using System.Windows.Forms;
-using LiteMonitor.src.Core;
-using LiteMonitor.src.UI.Controls;
-using LiteMonitor.src.Core.Actions;
+using SlimMonitor.src.Core;
+using SlimMonitor.src.UI.Controls;
+using static SlimMonitor.src.Core.UIUtils;
 
-namespace LiteMonitor.src.UI.SettingsPage
+namespace SlimMonitor.src.UI.SettingsPage;
+
+public sealed class MonitorPage : SettingsPageBase
 {
-    public class MonitorPage : SettingsPageBase
+    private const int Metric = 0, Alias = 1, Unit = 2, ShowItem = 3, Up = 4, Down = 5;
+    private readonly MetricGrid _grid = new();
+    private readonly LiteButton _panelTab = new(LanguageManager.T("Menu.Automatic"));
+    private readonly LiteButton _barTab = new(LanguageManager.T("Menu.Taskbar"));
+    private readonly LiteCheck _onlyVisible = new(false);
+    private readonly Control _filter;
+    private readonly Label _hint;
+    private readonly List<Row> _rows = new();
+    private bool _taskbar;
+    private int _itemCount = -1;
+    private Point _hover = new(-1, -1);
+    private static readonly Color Field = Color.FromArgb(243, 247, 249);
+    private static readonly Color Group = Color.FromArgb(229, 243, 241);
+    private static readonly Color Muted = Color.FromArgb(183, 196, 205);
+
+    private sealed record Row(string Group, MonitorItemConfig? Item, List<MonitorItemConfig> Members);
+
+    private sealed class MetricGrid : DataGridView
     {
-        private Panel _container;
-        private bool _isLoaded = false;
-        private bool _isTaskbarTab = false;
-        private string _lastDataSignature = ""; // ★★★ 性能优化：数据指纹
-
-        private Panel _tabPanel;    
-        private Panel _headerPanel; 
-
-        private Button _btnTabMain;
-        private Button _btnTabBar;
-        private LiteCheck _chkLinkHorizontal;
-        private LiteCheck _chkOnlyVisible;
-        
-        private Label _lblCol1; 
-        private Label _lblCol2; 
-        private Label _lblColUnit;
-        private Label _lblCol3; 
-        private Label _lblCol4; 
-
-        private List<MonitorItemConfig> _workingList;
-
-        public MonitorPage()
+        public MetricGrid()
         {
-            this.BackColor = UIColors.MainBg;
-            this.Dock = DockStyle.Fill;
-            this.Padding = new Padding(0);
-
-            _container = new BufferedPanel
+            DoubleBuffered = true;
+            Dock = DockStyle.Fill;
+            VirtualMode = true;
+            RowHeadersVisible = AllowUserToAddRows = AllowUserToDeleteRows = false;
+            AllowUserToResizeRows = AllowUserToResizeColumns = false;
+            MultiSelect = false;
+            ShowCellToolTips = true;
+            BackgroundColor = UIColors.CardBg;
+            BorderStyle = BorderStyle.None;
+            CellBorderStyle = DataGridViewCellBorderStyle.None;
+            EnableHeadersVisualStyles = false;
+            ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None;
+            ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
+            ColumnHeadersHeight = S(38);
+            RowTemplate.Height = S(43);
+            EditMode = DataGridViewEditMode.EditOnEnter;
+            AccessibleName = LanguageManager.T("Menu.MonitorItemDisplay");
+            DefaultCellStyle = new DataGridViewCellStyle
             {
-                Dock = DockStyle.Fill,
-                AutoScroll = true,
-                Padding = UIUtils.S(new Padding(20, 5, 20, 0))
+                BackColor = UIColors.CardBg, ForeColor = UIColors.TextMain,
+                SelectionBackColor = UIColors.CardBg, SelectionForeColor = UIColors.TextMain,
+                Font = UIFonts.Regular(9), Padding = S(new Padding(14, 9, 14, 9))
             };
-            this.Controls.Add(_container);
-
-            InitHeader();
-            this.Controls.SetChildIndex(_container, 0); 
-        }
-
-        private void InitHeader()
-        {
-            _tabPanel = new Panel 
-            { 
-                Dock = DockStyle.Top, Height = UIUtils.S(42), BackColor = UIColors.MainBg,
-                Padding = UIUtils.S(new Padding(20, 0, 20, 0))
-            };
-            _tabPanel.Paint += (s, e) => {
-                using (var p = new Pen(UIColors.Border))
-                    e.Graphics.DrawLine(p, 0, _tabPanel.Height - 1, _tabPanel.Width, _tabPanel.Height - 1);
-            };
-
-            _btnTabMain = CreateTabButton("🖥️ " + LanguageManager.T("Menu.MainForm"), true);
-            _btnTabBar = CreateTabButton("➖ " + LanguageManager.T("Menu.Taskbar") + " / " + LanguageManager.T("Menu.Horizontal"), false);
-
-            _btnTabMain.Click += (s, e) => SwitchTab(false);
-            _btnTabBar.Click += (s, e) => SwitchTab(true);
-
-            _btnTabMain.Location = new Point(UIUtils.S(20), UIUtils.S(8));
-            // [Fix] 动态跟随：防止 HighDPI 下 AutoSize 尚未计算完成导致重叠
-            _btnTabMain.SizeChanged += (s, e) => {
-                 _btnTabBar.Location = new Point(_btnTabMain.Right + UIUtils.S(10), UIUtils.S(8));
-            };
-            // 初始也设置一次 (虽然此时 Width 可能不准，但有了 SizeChanged 兜底)
-            _btnTabBar.Location = new Point(_btnTabMain.Right + UIUtils.S(10), UIUtils.S(8));
-
-            _chkLinkHorizontal = new LiteCheck(false, LanguageManager.T("Menu.HorizontalFollowsTaskbar")) 
+            ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle
             {
-                AutoSize = true, Visible = false, ForeColor = UIColors.TextSub, Font = UIFonts.Bold(9F)
+                BackColor = UIColors.MainBg, ForeColor = UIColors.TextSub,
+                Font = UIFonts.Bold(9), Padding = S(new Padding(10, 0, 0, 0))
             };
-            
-            // Immediate binding to avoid conflict with MainPanelPage
-            _chkLinkHorizontal.CheckedChanged += (s, e) => {
-                if (Config != null) Config.HorizontalFollowsTaskbar = _chkLinkHorizontal.Checked;
-            };
-            
-            _chkOnlyVisible = new LiteCheck(false, LanguageManager.T("Menu.OnlyShowEnabled")) 
+            void Add(string label, int weight, bool readOnly, bool button = false)
             {
-                AutoSize = true, Visible = false, ForeColor = UIColors.TextSub, Font = UIFonts.Bold(9F)
-            };
-            
-            _chkOnlyVisible.CheckedChanged += (s, e) => 
-            {
-                SaveToWorkingList(isFilteredOverride: !_chkOnlyVisible.Checked);
-                ReloadList();
-            };
-            
-            _tabPanel.Resize += (s, e) => {
-                _chkLinkHorizontal.Location = new Point(_tabPanel.Width - _chkLinkHorizontal.Width - UIUtils.S(20), UIUtils.S(10));
-                _chkOnlyVisible.Location = new Point(_chkLinkHorizontal.Left - _chkOnlyVisible.Width - UIUtils.S(20), UIUtils.S(10));
-            };
-
-            _tabPanel.Controls.AddRange(new Control[] { _btnTabMain, _btnTabBar, _chkLinkHorizontal, _chkOnlyVisible });
-
-            _headerPanel = new Panel
-            {
-                Dock = DockStyle.Top, Height = UIUtils.S(34), BackColor = UIColors.MainBg, 
-                Padding = UIUtils.S(new Padding(20, 0, 20, 0))
-            };
-
-            _lblCol1 = CreateHeaderLabel(); _lblCol2 = CreateHeaderLabel();
-            _lblColUnit = CreateHeaderLabel(); 
-            _lblCol3 = CreateHeaderLabel(); _lblCol4 = CreateHeaderLabel();
-            _headerPanel.Controls.AddRange(new Control[] { _lblCol1, _lblCol2, _lblColUnit, _lblCol3, _lblCol4 });
-
-            this.Controls.Add(_headerPanel);
-            this.Controls.Add(_tabPanel);
-        }
-
-        private Label CreateHeaderLabel() => new Label { AutoSize = true, ForeColor = UIColors.TextSub, Font = UIFonts.Bold(8F), Visible = true };
-        
-        private Button CreateTabButton(string text, bool active)
-        {
-            // [Fix] Scale Padding for High DPI
-            var btn = new Button { Text = text, AutoSize = true, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, Font = UIFonts.Bold(9F), Padding = UIUtils.S(new Padding(5, 0, 5, 0)) };
-            btn.FlatAppearance.BorderSize = 0;
-            UpdateBtnStyle(btn, active);
-            return btn;
-        }
-
-        private void UpdateBtnStyle(Button btn, bool active)
-        {
-            btn.BackColor = active ? UIColors.Primary : Color.Transparent;
-            btn.ForeColor = active ? Color.White : UIColors.TextSub;
-        }
-
-        private void SwitchTab(bool toTaskbarMode)
-        {
-            if (_isTaskbarTab == toTaskbarMode && _isLoaded) return;
-            
-            if (_isLoaded) SaveToWorkingList(); 
-
-            _isTaskbarTab = toTaskbarMode;
-
-            UpdateBtnStyle(_btnTabMain, !_isTaskbarTab);
-            UpdateBtnStyle(_btnTabBar, _isTaskbarTab);
-            
-            _chkLinkHorizontal.Visible = _isTaskbarTab;
-            _chkOnlyVisible.Visible = _isTaskbarTab;
-            
-            if (_isTaskbarTab && Config != null)
-                _chkLinkHorizontal.Checked = Config.HorizontalFollowsTaskbar;
-
-            _tabPanel.Width++; _tabPanel.Width--; 
-            
-            // 切换 Tab 时必须刷新，因为显示模式变了
-            ReloadList();
-        }
-
-        // ★★★ 性能优化核心：按需加载 ★★★
-        public override void OnShow()
-        {
-            base.OnShow();
-            if (Config == null) return;
-
-            // Sync Checkbox if in taskbar tab (in case it was changed in MainPanelPage)
-            if (_isTaskbarTab)
-                _chkLinkHorizontal.Checked = Config.HorizontalFollowsTaskbar;
-
-            // 1. 计算数据指纹 (Data Signature)
-            // 只要 Config.MonitorItems 的内容（Keys的组合）没变，我们就不需要重新加载
-            string currentSig = GenerateSignature();
-
-            // 2. 脏检查：如果已加载且指纹未变，直接返回！(0ms 耗时)
-            if (_isLoaded && currentSig == _lastDataSignature) 
-            {
-                return; 
-            }
-
-            // 3. 数据变了（例如在插件页添加了新项），执行全量加载
-            try
-            {
-                var json = JsonSerializer.Serialize(Config.MonitorItems);
-                _workingList = JsonSerializer.Deserialize<List<MonitorItemConfig>>(json) ?? new List<MonitorItemConfig>();
-
-                var liveMap = Config.MonitorItems.ToDictionary(x => x.Key, x => x);
-                foreach (var item in _workingList)
+                DataGridViewColumn column = button ? new DataGridViewButtonColumn() : new DataGridViewTextBoxColumn();
+                column.HeaderText = LanguageManager.T(label);
+                column.ReadOnly = readOnly;
+                column.SortMode = DataGridViewColumnSortMode.NotSortable;
+                column.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+                column.FillWeight = weight;
+                if (button)
                 {
-                    if (liveMap.TryGetValue(item.Key, out var liveItem))
-                    {
-                        item.DynamicLabel = liveItem.DynamicLabel;
-                        item.DynamicTaskbarLabel = liveItem.DynamicTaskbarLabel;
-                    }
+                    column.MinimumWidth = TextRenderer.MeasureText(column.HeaderText, ColumnHeadersDefaultCellStyle.Font).Width + S(16);
+                    column.HeaderCell.Style.Padding = Padding.Empty;
+                    column.HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleCenter;
                 }
+                Columns.Add(column);
             }
-            catch
-            {
-                _workingList = new List<MonitorItemConfig>();
-            }
-
-            _lastDataSignature = currentSig;
-            ReloadList();
-            
-            _isLoaded = true;
+            Add("Menu.MonitorItem", 30, true);
+            Add("Menu.name", 24, false);
+            Add("Menu.Unit", 14, false);
+            Add("Menu.showHide", 14, true, true);
+            Add("Editor.Up", 9, true, true);
+            Add("Editor.Down", 9, true, true);
+            Columns[Up].MinimumWidth = Columns[Down].MinimumWidth = Math.Max(Columns[Up].MinimumWidth, Columns[Down].MinimumWidth);
         }
+    }
 
-        private string GenerateSignature()
+    public MonitorPage()
+    {
+        BackColor = UIColors.MainBg;
+        Padding = S(new Padding(22, 0, 22, 0));
+        var tabs = new FlowLayoutPanel
         {
-            if (Config?.MonitorItems == null) return "null";
-            
-            // [Fix] Include DynamicLabel in signature to detect label updates (Plugin Sync)
-            var sb = new System.Text.StringBuilder();
-            sb.Append(Config.MonitorItems.Count);
-            
-            foreach (var item in Config.MonitorItems)
+            Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Padding = S(new Padding(0, 0, 0, 6))
+        };
+        _filter = _onlyVisible.WithCaption(LanguageManager.T("Menu.OnlyShowEnabled"));
+        _filter.Margin = S(new Padding(12, 8, 0, 0));
+        _panelTab.Click += (_, _) => SwitchTab(false);
+        _barTab.Click += (_, _) => SwitchTab(true);
+        _onlyVisible.CheckedChanged += (_, _) => UpdateRows();
+        tabs.Controls.AddRange([_panelTab, _barTab, _filter]);
+        _hint = new Label
+        {
+            ForeColor = UIColors.TextSub,
+            Dock = DockStyle.Bottom, Height = S(42), AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft
+        };
+        _grid.CellValueNeeded += ReadCell;
+        _grid.CellValuePushed += WriteCell;
+        _grid.CellBeginEdit += (_, e) => e.Cancel = e.ColumnIndex == Unit && _rows[e.RowIndex].Item == null;
+        _grid.CellClick += (_, e) =>
+        {
+            if (e.RowIndex < 0) return;
+            if (e.ColumnIndex == ShowItem) Toggle(e.RowIndex);
+            if (e.ColumnIndex is Up or Down) MoveRow(e.RowIndex, e.ColumnIndex == Up ? -1 : 1);
+        };
+        _grid.CellPainting += PaintCell;
+        _grid.CellToolTipTextNeeded += (_, e) =>
+        {
+            if (e.RowIndex < 0 || e.RowIndex >= _rows.Count || e.ColumnIndex is < Metric or > Unit) return;
+            string text = _grid[e.ColumnIndex, e.RowIndex].Value?.ToString() ?? "";
+            if (TextRenderer.MeasureText(text, UIFonts.For(text)).Width > _grid.Columns[e.ColumnIndex].Width - S(28))
+                e.ToolTipText = text;
+        };
+        _grid.CellMouseEnter += (_, e) => Hover(e.ColumnIndex, e.RowIndex);
+        _grid.MouseLeave += (_, _) => Hover(-1, -1);
+        _grid.EditingControlShowing += (_, e) =>
+        {
+            if (e.Control is TextBox box)
             {
-                sb.Append('|');
-                sb.Append(item.Key);
-                // 动态属性
-                sb.Append(':');
-                sb.Append(item.DynamicLabel ?? ""); 
-                sb.Append(':');
-                sb.Append(item.DynamicTaskbarLabel ?? "");
-                
-                // ★★★ 新增：必须包含用户可编辑的属性，否则修改后切回 Tab 不会刷新 ★★★
-                sb.Append(':');
-                sb.Append(item.UserLabel ?? "");      // 名称
-                sb.Append(':');
-                sb.Append(item.TaskbarLabel ?? "");   // 简称
-                sb.Append(':');
-                sb.Append(item.UnitPanel ?? "null");  // 主面板单位 (null表示默认)
-                sb.Append(':');
-                sb.Append(item.UnitTaskbar ?? "null");// 任务栏单位
-                sb.Append(':');
-                sb.Append(item.VisibleInPanel ? "1" : "0"); // 可见性也建议加上
-                sb.Append(':');
-                sb.Append(item.VisibleInTaskbar ? "1" : "0");
-
+                box.BorderStyle = BorderStyle.None;
+                box.BackColor = UIColors.CardBg;
             }
-            return sb.ToString();
-        }
+        };
+        Controls.AddRange([_grid, _hint, tabs]);
+    }
 
-        private void ReloadList()
+    public override void OnShow()
+    {
+        if (_itemCount != Config.MonitorItems.Count) SwitchTab(_taskbar, true);
+    }
+
+    public override void Save() => _grid.EndEdit();
+
+    internal void AddMetrics(ExtraMetric[] selected)
+    {
+        foreach (var source in selected)
         {
-            if (_container == null || _container.IsDisposed) return;
-            
-            _container.SuspendLayout();
-            
-            try 
-            {
-                UpdateLanguageCacheFromWorkingList();
-
-                // 清理旧控件
-                for (int i = _container.Controls.Count - 1; i >= 0; i--)
-                {
-                    var control = _container.Controls[i];
-                    if (control is GroupBlock block)
-                    {
-                        block.Header.MoveUp -= GroupHeader_MoveUp; block.Header.MoveDown -= GroupHeader_MoveDown;
-                        foreach (var row in block.RowsPanel.Controls.OfType<MonitorItemRow>()) { row.MoveUp -= Row_MoveUp; row.MoveDown -= Row_MoveDown; }
-                    }
-                    else if (control is MonitorItemRow row)
-                    {
-                        row.MoveUp -= Row_MoveUp; row.MoveDown -= Row_MoveDown;
-                    }
-                    _container.Controls.RemoveAt(i);
-                    control.Dispose();
-                }
-
-                UpdateHeaderLayout();
-
-                var controlsToAdd = new List<Control>();
-                var spacer = new Panel { Dock = DockStyle.Top, Height = UIUtils.S(30), BackColor = Color.Transparent };
-                controlsToAdd.Add(spacer);
-
-                if (_isTaskbarTab)
-                {
-                    // [Fix] Taskbar sort fallback to Global SortIndex if TaskbarSortIndex is 0 (or equal)
-                    var items = _workingList
-                        .OrderBy(x => x.TaskbarSortIndex)
-                        .ThenBy(x => x.SortIndex)
-                        .ToList();
-
-                    if (_chkOnlyVisible.Checked)
-                        items = items.Where(x => x.VisibleInTaskbar).ToList();
-
-                    for (int i = items.Count - 1; i >= 0; i--)
-                    {
-                        var row = new MonitorItemRow(items[i], true);
-                        row.MoveUp += Row_MoveUp; row.MoveDown += Row_MoveDown;
-                        controlsToAdd.Add(row);
-                    }
-                }
-                else
-                {
-                    var items = _workingList.OrderBy(x => x.SortIndex).ToList();
-                    var groups = items.GroupBy(x => x.UIGroup);
-                    
-                    foreach (var g in groups.Reverse())
-                    {
-                        var block = CreateGroupBlock(g.Key, g.ToList());
-                        controlsToAdd.Add(block);
-                    }
-                }
-                
-                _container.Controls.AddRange(controlsToAdd.ToArray());
-
-            // 底部提示文案
-            var bottomLabel = new Label 
-            { 
-                Text = LanguageManager.T("Menu.MonitorItemTip"), 
-                AutoSize = true, 
-                ForeColor = UIColors.TextSub, 
-                Font = new Font("Microsoft YaHei UI", 8.5F),
-                Dock = DockStyle.Bottom,
-                Padding = new Padding(0, 25, 20, 10)
-            };
-            _container.Controls.Add(bottomLabel);
-            }
-            finally
-            {
-                _container.ResumeLayout();
-            }
-
-            _isLoaded = true;
+            var item = source.AddTo(Config.MonitorItems);
+            if (_taskbar) item.VisibleInTaskbar = true;
+            else item.VisibleInPanel = true;
         }
+        UpdateRows();
+    }
 
-        private void UpdateLanguageCacheFromWorkingList()
+    private void SwitchTab(bool taskbar, bool force = false)
+    {
+        if (!force && taskbar == _taskbar) return;
+        Save();
+        _taskbar = taskbar;
+        _filter.Visible = taskbar;
+        _hint.Text = LanguageManager.T(taskbar ? "Editor.TaskbarHint" : "Menu.MonitorItemTip");
+        _barTab.BackColor = _panelTab.ForeColor = taskbar ? UIColors.Primary : Color.White;
+        _panelTab.BackColor = _barTab.ForeColor = taskbar ? Color.White : UIColors.Primary;
+        _grid.Columns[Alias].HeaderText = LanguageManager.T(taskbar ? "Menu.short" : "Menu.name");
+        UpdateRows();
+    }
+
+    private List<MonitorItemConfig> TaskbarOrder() => Config.MonitorItems
+        .OrderBy(m => m.TaskbarSortIndex).ToList();
+
+    private List<List<MonitorItemConfig>> PanelGroups() => Config.MonitorItems
+        .OrderBy(m => m.SortIndex).GroupBy(m => m.UIGroup).Select(group => group.ToList()).ToList();
+
+    private void UpdateRows(int focus = -1, int column = Metric)
+    {
+        Save();
+        _grid.SuspendLayout();
+        try
         {
-            if (_workingList == null) return;
-            
-            LanguageManager.ClearOverrides();
-            if (Config.GroupAliases != null)
+            _hover = new(-1, -1);
+            _grid.CurrentCell = null;
+            _itemCount = Config.MonitorItems.Count;
+            _rows.Clear();
+            if (_taskbar)
             {
-                foreach (var kv in Config.GroupAliases)
-                    LanguageManager.SetOverride(UIUtils.Intern("Groups." + kv.Key), kv.Value);
-            }
-            
-            foreach (var item in _workingList)
-            {
-                // [Fix] Use MetricLabelResolver to get the best available label (User > InfoService > Dynamic)
-                // This ensures that plugin items show their dynamic labels even in the settings list
-                string resolvedLabel = MetricLabelResolver.ResolveLabel(item);
-                if (!string.IsNullOrEmpty(resolvedLabel))
-                    LanguageManager.SetOverride(UIUtils.Intern("Items." + item.Key), resolvedLabel);
-
-                string resolvedShort = MetricLabelResolver.ResolveShortLabel(item);
-                if (!string.IsNullOrEmpty(resolvedShort))
-                    LanguageManager.SetOverride(UIUtils.Intern("Short." + item.Key), resolvedShort);
-            }
-        }
-
-        private void SyncUIToWorkingList()
-        {
-            foreach (Control c in _container.Controls)
-            {
-                if (c is MonitorItemRow row) row.SyncToConfig();
-                else if (c is GroupBlock block)
-                {
-                    foreach (Control rc in block.RowsPanel.Controls)
-                        if (rc is MonitorItemRow r) r.SyncToConfig();
-                }
-            }
-        }
-
-        private void UpdateHeaderLayout()
-        {
-            int y = UIUtils.S(10); 
-            int offset = UIUtils.S(20); 
-
-            _lblCol1.Text = LanguageManager.T("Menu.MonitorItem");
-            _lblCol1.Location = new Point(MonitorLayout.X_COL1 + offset, y);
-
-            if (_isTaskbarTab) _lblCol2.Text = LanguageManager.T("Menu.short"); 
-            else _lblCol2.Text = LanguageManager.T("Menu.name");  
-            _lblCol2.Location = new Point(MonitorLayout.X_COL2 + offset, y);
-
-            _lblColUnit.Text = LanguageManager.T("Menu.Unit");
-            _lblColUnit.Location = new Point(MonitorLayout.X_COL_UNIT + offset, y);
-
-            _lblCol3.Text = LanguageManager.T("Menu.showHide"); 
-            _lblCol3.Location = new Point(MonitorLayout.X_COL3 + offset, y);
-
-            _lblCol4.Text = LanguageManager.T("Menu.sort");
-            _lblCol4.Location = new Point(MonitorLayout.X_COL4 + offset, y);
-        }
-
-        private GroupBlock CreateGroupBlock(string groupKey, List<MonitorItemConfig> items)
-        {
-            string alias = Config.GroupAliases.ContainsKey(groupKey) ? Config.GroupAliases[groupKey] : "";
-            var header = new MonitorGroupHeader(groupKey, alias);
-            var rowsPanel = new Panel { Dock = DockStyle.Top, AutoSize = true, BackColor = Color.White };
-            var block = new GroupBlock(header, rowsPanel);
-
-            header.MoveUp += GroupHeader_MoveUp;
-            header.MoveDown += GroupHeader_MoveDown;
-            header.ToggleGroup += (s, checkState) => 
-            {
-                foreach(MonitorItemRow row in rowsPanel.Controls) row.SetPanelChecked(checkState);
-            };
-            header.Tag = block;
-
-            var rows = new List<Control>();
-            for (int i = items.Count - 1; i >= 0; i--)
-            {
-                var row = new MonitorItemRow(items[i], false);
-                row.MoveUp += Row_MoveUp; row.MoveDown += Row_MoveDown;
-                rows.Add(row);
-            }
-            rowsPanel.Controls.AddRange(rows.ToArray());
-            
-            return block;
-        }
-
-        private void GroupHeader_MoveUp(object sender, EventArgs e) { if (sender is MonitorGroupHeader h && h.Tag is GroupBlock b) MoveControl(b, -1); }
-        private void GroupHeader_MoveDown(object sender, EventArgs e) { if (sender is MonitorGroupHeader h && h.Tag is GroupBlock b) MoveControl(b, 1); }
-        private void Row_MoveUp(object sender, EventArgs e) { if (sender is Control r) MoveControl(r, -1); }
-        private void Row_MoveDown(object sender, EventArgs e) { if (sender is Control r) MoveControl(r, 1); }
-        
-        private void MoveControl(Control c, int dir)
-        {
-            var p = c.Parent as ScrollableControl; if (p == null) return;
-            
-            // [Fix] 防止 WinForms 自动滚动跳动
-            p.SuspendLayout();
-            var scroll = p.AutoScrollPosition;
-            
-            int idx = p.Controls.GetChildIndex(c); 
-            int newIdx = idx - dir; 
-            if (newIdx >= 0 && newIdx < p.Controls.Count) p.Controls.SetChildIndex(c, newIdx);
-
-            p.AutoScrollPosition = new Point(Math.Abs(scroll.X), Math.Abs(scroll.Y));
-            p.ResumeLayout(false);
-            p.PerformLayout();
-        }
-
-        private void SaveToWorkingList(bool? isFilteredOverride = null)
-        {
-            if (_workingList == null) return;
-
-            SyncUIToWorkingList();
-
-            if (_isTaskbarTab)
-            {
-                bool isFiltered = isFilteredOverride ?? _chkOnlyVisible.Checked;
-
-                if (isFiltered)
-                {
-                    var uiRows = _container.Controls.Cast<Control>().Reverse().OfType<MonitorItemRow>().ToList();
-                    var newVisibleList = uiRows.Select(r => r.Config).ToList();
-                    
-                    var fullList = _workingList.OrderBy(x => x.TaskbarSortIndex).ToList();
-                    var oldVisibleList = fullList.Where(x => newVisibleList.Contains(x)).ToList();
-
-                    var lcs = GetLCS(oldVisibleList, newVisibleList);
-                    var anchors = new HashSet<MonitorItemConfig>(lcs);
-
-                    var backbone = new List<MonitorItemConfig>();
-                    foreach (var item in fullList)
-                    {
-                        if (!newVisibleList.Contains(item) || anchors.Contains(item))
-                        {
-                            backbone.Add(item);
-                        }
-                    }
-
-                    int insertCursor = 0;
-                    foreach (var item in newVisibleList)
-                    {
-                        if (anchors.Contains(item))
-                        {
-                            int idx = backbone.IndexOf(item);
-                            if (idx >= 0) insertCursor = idx + 1;
-                        }
-                        else
-                        {
-                            if (insertCursor > backbone.Count) insertCursor = backbone.Count;
-                            backbone.Insert(insertCursor, item);
-                            insertCursor++;
-                        }
-                    }
-
-                    for (int i = 0; i < backbone.Count; i++) backbone[i].TaskbarSortIndex = i;
-                }
-                else
-                {
-                    var uiRows = _container.Controls.Cast<Control>().Reverse().OfType<MonitorItemRow>().ToList();
-                    for(int i=0; i<uiRows.Count; i++) uiRows[i].Config.TaskbarSortIndex = i;
-                }
+                var all = TaskbarOrder();
+                foreach (var item in all)
+                    if (!_onlyVisible.Checked || item.VisibleInTaskbar)
+                        _rows.Add(new Row(item.UIGroup, item, all));
             }
             else
             {
-                int idx = 0;
-                var blocks = _container.Controls.Cast<Control>().Reverse().OfType<GroupBlock>();
-                foreach (var block in blocks)
+                foreach (var group in PanelGroups())
                 {
-                    string alias = block.Header.InputAlias.Inner.Text.Trim();
-                    string defName = LanguageManager.GetOriginal("Groups." + block.Header.GroupKey);
-                    if (!string.IsNullOrEmpty(alias) && alias != defName) 
-                        Config.GroupAliases[block.Header.GroupKey] = alias;
-                    else 
-                        Config.GroupAliases.Remove(block.Header.GroupKey);
-
-                    foreach (MonitorItemRow row in block.RowsPanel.Controls.Cast<Control>().Reverse())
-                        row.Config.SortIndex = idx++;
+                    _rows.Add(new Row(group[0].UIGroup, null, group));
+                    foreach (var item in group) _rows.Add(new Row(item.UIGroup, item, group));
                 }
             }
+            _grid.RowCount = _rows.Count;
+            if (focus >= 0 && _rows.Count > 0) _grid.CurrentCell = _grid[column, Math.Min(focus, _rows.Count - 1)];
+            else if (_rows.Count > 0) _grid.FirstDisplayedScrollingRowIndex = 0;
+            _grid.Invalidate();
         }
+        finally { _grid.ResumeLayout(true); }
+    }
 
-        public override void Save()
+    private bool? Visibility(Row row)
+    {
+        if (row.Item != null) return _taskbar ? row.Item.VisibleInTaskbar : row.Item.VisibleInPanel;
+        int visible = row.Members.Count(m => m.VisibleInPanel);
+        return visible == 0 ? false : visible == row.Members.Count ? true : null;
+    }
+
+    private string UnitOf(MonitorItemConfig item) => MetricUtils.GetUnitStr(item.Key, 0,
+        _taskbar ? MetricUtils.UnitContext.SettingsTaskbar : MetricUtils.UnitContext.SettingsPanel);
+
+    private void ReadCell(object? sender, DataGridViewCellValueEventArgs e)
+    {
+        if (e.RowIndex < 0 || e.RowIndex >= _rows.Count) return;
+        var row = _rows[e.RowIndex];
+        var item = row.Item;
+        e.Value = e.ColumnIndex switch
         {
-            if (!_isLoaded || Config == null || _workingList == null) return;
-            
-            SaveToWorkingList();
-            
-            // Delegate logic to SettingsOperations
-            SettingsChanger.UpdateMonitorList(Config, _workingList, _chkLinkHorizontal.Checked);
+            Metric => item == null ? LanguageManager.GetOriginal("Groups." + row.Group)
+                : item.DefaultLabel,
+            Alias => item == null ? Config.GroupAliases.GetValueOrDefault(row.Group, "")
+                : _taskbar ? string.IsNullOrEmpty(item.TaskbarLabel) ? item.DefaultShort : item.TaskbarLabel : item.UserLabel,
+            Unit when item != null => (_taskbar ? item.UnitTaskbar : item.UnitPanel) switch
+                { null => UnitOf(item), "" => " ", var unit => unit },
+            ShowItem => LanguageManager.T(Visibility(row) switch { true => "Menu.Enable", false => "Menu.Off", null => "Editor.Partial" }),
+            Up or Down => LanguageManager.T(e.ColumnIndex == Up ? "Editor.MoveUp" : "Editor.MoveDown"),
+            _ => ""
+        };
+    }
+
+    private void WriteCell(object? sender, DataGridViewCellValueEventArgs e)
+    {
+        var row = _rows[e.RowIndex];
+        string value = e.Value?.ToString() ?? "";
+        if (row.Item is not { } item)
+        {
+            var alias = value.Trim();
+            if (alias.Length == 0 || alias == LanguageManager.GetOriginal("Groups." + row.Group)) Config.GroupAliases.Remove(row.Group);
+            else Config.GroupAliases[row.Group] = alias;
         }
-
-        private List<MonitorItemConfig> GetLCS(List<MonitorItemConfig> list1, List<MonitorItemConfig> list2)
+        else if (e.ColumnIndex == Unit)
         {
-            if (list1.Count == list2.Count && list1.SequenceEqual(list2))
-                return new List<MonitorItemConfig>(list1);
-
-            int n = list1.Count; int m = list2.Count;
-            if (n == 0 || m == 0) return new List<MonitorItemConfig>();
-
-            int[,] dp = new int[n + 1, m + 1];
-            for (int i = 1; i <= n; i++) {
-                for (int j = 1; j <= m; j++) {
-                    if (list1[i - 1] == list2[j - 1]) dp[i, j] = dp[i - 1, j - 1] + 1;
-                    else dp[i, j] = Math.Max(dp[i - 1, j], dp[i, j - 1]);
-                }
-            }
-            var lcs = new List<MonitorItemConfig>();
-            int x = n, y = m;
-            while (x > 0 && y > 0) {
-                if (list1[x - 1] == list2[y - 1]) { lcs.Add(list1[x - 1]); x--; y--; }
-                else if (dp[x - 1, y] > dp[x, y - 1]) x--; else y--;
-            }
-            lcs.Reverse();
-            return lcs;
+            string? unit = value.Length == 0 || value == UnitOf(item) ? null : string.IsNullOrWhiteSpace(value) ? "" : value;
+            if (_taskbar) item.UnitTaskbar = unit;
+            else item.UnitPanel = unit;
         }
-
-        private class GroupBlock : Panel
+        else if (e.ColumnIndex == Alias)
         {
-            public MonitorGroupHeader Header { get; }
-            public Panel RowsPanel { get; }
-            public GroupBlock(MonitorGroupHeader header, Panel rowsPanel)
+            var alias = value.Length > 0 && string.IsNullOrWhiteSpace(value) ? " " : value.Trim();
+            if (_taskbar) item.TaskbarLabel = alias == item.DefaultShort && alias != " " ? "" : alias;
+            else item.UserLabel = alias.Equals(item.DefaultLabel, StringComparison.OrdinalIgnoreCase) ? "" : alias;
+        }
+    }
+
+    private void Toggle(int index)
+    {
+        var row = _rows[index];
+        bool next = Visibility(row) != true;
+        if (row.Item == null)
+            foreach (var member in row.Members) member.VisibleInPanel = next;
+        else if (_taskbar) row.Item.VisibleInTaskbar = next;
+        else row.Item.VisibleInPanel = next;
+        if (_taskbar && _onlyVisible.Checked) UpdateRows(index, ShowItem);
+        else
+        {
+            _grid.InvalidateColumn(ShowItem);
+            if (!_taskbar) _grid.InvalidateColumn(Metric);
+        }
+    }
+
+    private void MoveRow(int index, int step)
+    {
+        if (!CanMove(index, step < 0 ? Up : Down)) return;
+        var row = _rows[index];
+        int next = index + step;
+        if (_taskbar)
+        {
+            var all = row.Members;
+            int from = all.IndexOf(row.Item!), to = all.IndexOf(_rows[next].Item!);
+            all.RemoveAt(from);
+            all.Insert(to, row.Item!);
+            for (int i = 0; i < all.Count; i++) all[i].TaskbarSortIndex = i;
+        }
+        else
+        {
+            var groups = PanelGroups();
+            int pos = groups.FindIndex(group => group[0].UIGroup == row.Group);
+            if (row.Item == null)
             {
-                Header = header; RowsPanel = rowsPanel;
-                Dock = DockStyle.Top; AutoSize = true;
-                Padding = UIUtils.S(new Padding(0, 0, 0, 20));
-                var card = new LiteCard { Dock = DockStyle.Top };
-                card.Controls.Add(rowsPanel); card.Controls.Add(header);
-                Controls.Add(card);
+                next = index + step * (groups[pos + step].Count + 1);
+                (groups[pos], groups[pos + step]) = (groups[pos + step], groups[pos]);
+            }
+            else
+            {
+                var group = groups[pos];
+                int i = group.IndexOf(row.Item);
+                (group[i], group[i + step]) = (group[i + step], group[i]);
+            }
+            int order = 0;
+            foreach (var member in groups.SelectMany(group => group)) member.SortIndex = order++;
+        }
+        UpdateRows(next, step < 0 ? Up : Down);
+    }
+
+    private bool CanMove(int index, int column)
+    {
+        int step = column == Up ? -1 : 1;
+        int next = index + step;
+        if (next < 0 || next >= _rows.Count) return false;
+        if (_taskbar) return true;
+        var row = _rows[index];
+        if (row.Item == null) return step < 0 || index + row.Members.Count + 1 < _rows.Count;
+        return _rows[next].Item != null && row.Group == _rows[next].Group;
+    }
+
+    private void Hover(int column, int index)
+    {
+        if (_hover.Y >= 0 && _hover.Y < _grid.RowCount) _grid.InvalidateRow(_hover.Y);
+        _hover = new Point(column, index);
+        if (index < 0 || index >= _rows.Count) { _grid.Cursor = Cursors.Default; return; }
+        _grid.Cursor = column switch
+        {
+            Alias => Cursors.IBeam,
+            Unit when _rows[index].Item != null => Cursors.IBeam,
+            ShowItem => Cursors.Hand,
+            Up or Down when CanMove(index, column) => Cursors.Hand,
+            _ => Cursors.Default
+        };
+        _grid.InvalidateRow(index);
+    }
+
+    private void PaintCell(object? sender, DataGridViewCellPaintingEventArgs e)
+    {
+        if (e.ColumnIndex < 0 || e.RowIndex >= _rows.Count || e.Graphics is not { } g) return;
+        e.Handled = true;
+        var rect = e.CellBounds;
+        int col = e.ColumnIndex;
+        const TextFormatFlags flags = TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter |
+            TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding |
+            TextFormatFlags.PreserveGraphicsClipping;
+        if (e.RowIndex < 0)
+        {
+            using var header = new SolidBrush(UIColors.MainBg);
+            g.FillRectangle(header, rect);
+            rect.Inflate(-S(4), 0);
+            if (col < ShowItem) rect.X += S(10);
+            TextRenderer.DrawText(g, _grid.Columns[col].HeaderText, UIFonts.Bold(9), rect, UIColors.TextSub,
+                flags | (col >= ShowItem ? TextFormatFlags.HorizontalCenter : TextFormatFlags.Left));
+            return;
+        }
+
+        var row = _rows[e.RowIndex];
+        bool group = row.Item == null;
+        bool hovered = _hover.Y == e.RowIndex;
+        bool hot = hovered && _hover.X == col;
+        bool focused = _grid.ContainsFocus && _grid.CurrentCellAddress == new Point(col, e.RowIndex);
+        bool editing = focused && _grid.IsCurrentCellInEditMode;
+        int x = rect.Left + rect.Width / 2, y = rect.Top + rect.Height / 2;
+        var bg = group ? Group : hovered ? UIColors.NavHover : UIColors.CardBg;
+        using var fill = new SolidBrush(bg);
+        g.FillRectangle(fill, rect);
+        var state = g.Save();
+        if (col == Metric)
+        {
+            var text = rect;
+            text.Inflate(-S(14), 0);
+            if (group)
+            {
+                UIColors.Round(g, new Rectangle(rect.Left + S(6), y-S(8), S(3), S(16)), S(1), UIColors.Primary);
+                string count = $"{row.Members.Count(m => m.VisibleInPanel)} / {row.Members.Count}";
+                int width = TextRenderer.MeasureText(g, count, UIFonts.For(count), Size.Empty, flags).Width + S(8);
+                TextRenderer.DrawText(g, count, UIFonts.For(count), text, UIColors.TextSub, flags | TextFormatFlags.Right);
+                text.Width = Math.Max(0, text.Width - width);
+            }
+            else if (!_taskbar) { text.X += S(9); text.Width -= S(9); }
+            string label = e.Value?.ToString() ?? "";
+            TextRenderer.DrawText(g, label, group ? UIFonts.Bold(9) : UIFonts.For(label), text,
+                group ? UIColors.Primary : UIColors.TextMain, flags);
+        }
+        else if (col == ShowItem)
+        {
+            var track = new Rectangle(x - S(18), y - S(12), S(36), S(24));
+            LiteCheck.DrawTrack(g, track, Visibility(row), true);
+        }
+        else if (col is Up or Down)
+        {
+            bool enabled = CanMove(e.RowIndex, col);
+            if (enabled && hot) UIColors.Round(g, new Rectangle(x-S(14), y-S(14), S(28), S(28)), S(7), UIColors.NavSelected);
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            int dy = col == Up ? S(2) : -S(2);
+            var ink = !enabled ? Muted : hot ? UIColors.Primary : UIColors.TextSub;
+            g.DrawLines(UIUtils.GetPen(ink, S(1.6f)), new Point[] { new(x-S(5), y+dy), new(x,y-dy), new(x+S(5),y+dy) });
+        }
+        else if (col == Alias || !group)
+        {
+            var field = Rectangle.Inflate(rect, -S(6), -S(7));
+            UIColors.Round(g, field, S(6), group || hovered || focused ? UIColors.CardBg : Field,
+                focused ? UIColors.Primary : hot ? UIColors.Border : null);
+            if (!editing)
+            {
+                string value = e.Value?.ToString() ?? "";
+                field.Inflate(-S(8), 0);
+                TextRenderer.DrawText(g, value, UIFonts.For(value), field, UIColors.TextSub, flags);
             }
         }
+
+        // 原生 Focus 绘制会在局部重绘时留下交错的黑边，焦点只在当前单元格内绘制。
+        if (focused && col is not (Alias or Unit))
+            UIColors.Round(g, Rectangle.Inflate(rect, -S(4), -S(4)), S(6), Color.Transparent, UIColors.Primary);
+        g.Restore(state);
     }
 }

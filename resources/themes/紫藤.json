@@ -1,0 +1,40 @@
+{
+  "version": 3,
+  "name": "紫藤",
+  "layout": {
+    "showTitle": false,
+    "showGroups": true,
+    "rowHeight": 40,
+    "padding": 13,
+    "cornerRadius": 14,
+    "groupRadius": 9,
+    "groupPadding": 6,
+    "groupSpacing": 29,
+    "groupBottom": 0,
+    "groupTitleOffset": 5,
+    "itemGap": 2
+  },
+  "font": {
+    "family": "Microsoft YaHei UI",
+    "valueFamily": "Segoe UI Semibold",
+    "title": 11,
+    "group": 10,
+    "item": 9,
+    "value": 11,
+    "bold": false
+  },
+  "color": {
+    "background": "#F0EAFD",
+    "groupBackground": "#FDFDFF",
+    "textTitle": "#221931",
+    "textGroup": "#583785",
+    "textPrimary": "#3E364D",
+    "valueSafe": "#4E2F7A",
+    "valueWarn": "#744301",
+    "valueCrit": "#A2012D",
+    "barBackground": "#DFD9EC",
+    "barLow": "#7651AC",
+    "barMid": "#985A01",
+    "barHigh": "#C01039"
+  }
+}

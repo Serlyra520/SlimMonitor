@@ -1,27 +1,49 @@
 using System;
 using System.Drawing;
 using System.Windows.Forms;
-using LiteMonitor.src.Core; // 确保引用了 UIUtils
-using LiteMonitor.src.UI.SettingsPage;
+using SlimMonitor.src.Core; // 确保引用了 UIUtils
+using SlimMonitor.src.UI.SettingsPage;
 
-namespace LiteMonitor.src.UI.Controls
+namespace SlimMonitor.src.UI.Controls
 {
     public static class UIColors
     {
-        public static Color MainBg = Color.FromArgb(243, 243, 243);
-        public static Color SidebarBg = Color.FromArgb(240, 240, 240);
-        public static Color CardBg = Color.White;
-        public static Color Border = Color.FromArgb(220, 220, 220);
-        public static Color Primary = Color.FromArgb(0, 120, 215);
-        public static Color TextMain = Color.FromArgb(32, 32, 32);
-        public static Color TextSub = Color.FromArgb(90, 90, 90);
-        public static Color GroupHeader = Color.FromArgb(248, 249, 250); 
-        
-        public static Color NavSelected = Color.FromArgb(230, 230, 230); 
-        public static Color NavHover = Color.FromArgb(235, 235, 235);
+        public static readonly Color MainBg = Color.FromArgb(244, 247, 250);
+        public static readonly Color SidebarBg = Color.FromArgb(237, 244, 246);
+        public static readonly Color CardBg = Color.White;
+        public static readonly Color Border = Color.FromArgb(219, 227, 232);
+        public static readonly Color Primary = Color.FromArgb(0, 125, 121);
+        public static readonly Color TextMain = Color.FromArgb(24, 35, 48);
+        public static readonly Color TextSub = Color.FromArgb(58, 76, 90);
+        public static readonly Color GroupHeader = Color.FromArgb(239, 245, 247);
+        public static readonly Color NavSelected = Color.FromArgb(208, 239, 235);
+        public static readonly Color NavHover = Color.FromArgb(227, 237, 240);
+        public static readonly Color TextWarn = Color.FromArgb(157, 92, 7);
+        public static readonly Color TextCrit = Color.FromArgb(183, 52, 49);
+        public static readonly Color Blue = Color.FromArgb(49, 101, 191);
 
-        public static Color TextWarn = Color.FromArgb(215, 145, 0); 
-        public static Color TextCrit = Color.FromArgb(220, 50, 50); 
+        public static void Round(Graphics g, Rectangle rect, int radius, Color fill, Color? line = null)
+        {
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var path = UIUtils.RoundRect(rect, radius);
+            using var brush = new SolidBrush(fill);
+            g.FillPath(brush, path);
+            if (line.HasValue)
+            {
+                using var pen = new Pen(line.Value);
+                g.DrawPath(pen, path);
+            }
+        }
+    }
+
+    internal class BrandMark : Control
+    {
+        public BrandMark() { DoubleBuffered = true; TabStop = false; }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            using var icon = new Icon(Properties.Resources.AppIcon, Size);
+            e.Graphics.DrawIcon(icon, ClientRectangle);
+        }
     }
 
     public class LiteActionRow : Panel
@@ -35,10 +57,10 @@ namespace LiteMonitor.src.UI.Controls
             this.Margin = new Padding(0); // Full width item
             this.Padding = new Padding(0);
 
-            Label = new Label { 
-                Text = title, 
-                AutoSize = true, 
-                Font = new Font("Microsoft YaHei UI", 9F), 
+            Label = new Label {
+                Text = title,
+                AutoEllipsis = true,
+                Font = UIFonts.Regular(9),
                 ForeColor = UIColors.TextSub, // Slightly gray for descriptions/tips
                 TextAlign = ContentAlignment.MiddleLeft 
             };
@@ -50,12 +72,13 @@ namespace LiteMonitor.src.UI.Controls
 
             this.Layout += (s, e) => {
                 int mid = this.Height / 2;
-                Label.Location = new Point(UIUtils.S(0), mid - Label.Height / 2); // Indent slightly
+
                 
                 // Position RightControl on the right
                 if (RightControl.Dock != DockStyle.Fill && RightControl.Dock != DockStyle.Top && RightControl.Dock != DockStyle.Bottom)
                 {
-                    RightControl.Location = new Point(this.Width - RightControl.Width - UIUtils.S(5), mid - RightControl.Height / 2);
+                    RightControl.Location = new Point(Width - RightControl.Width - UIUtils.S(5), mid - RightControl.Height / 2);
+                    Label.Bounds = new Rectangle(0, 0, Math.Max(0, RightControl.Left - UIUtils.S(6)), Height);
                 }
             };
         }
@@ -71,8 +94,8 @@ namespace LiteMonitor.src.UI.Controls
 
             // Title
             var lblTitle = new Label {
-                Text = title, AutoSize = true, 
-                Font = new Font("Microsoft YaHei UI", 9F), ForeColor = UIColors.TextMain,
+                Text = title, AutoEllipsis = true,
+                Font = UIFonts.Regular(9), ForeColor = UIColors.TextMain,
                 TextAlign = ContentAlignment.MiddleLeft
             };
             this.Controls.Add(lblTitle);
@@ -88,7 +111,7 @@ namespace LiteMonitor.src.UI.Controls
             var inputWarn = new LiteNumberInput(range.Warn.ToString(), unit, LanguageManager.T("Menu.ValueWarnColor"), 140, UIColors.TextWarn);
             inputWarn.Padding = UIUtils.S(new Padding(0, 5, 0, 1));
             
-            var arrow = new Label { Text = "➜", AutoSize = true, ForeColor = Color.LightGray, Font = new Font("Microsoft YaHei UI", 9F), Margin = UIUtils.S(new Padding(5, 4, 5, 0)) };
+            var arrow = new Label { Text = "➜", AutoSize = true, ForeColor = Color.LightGray, Font = UIFonts.Regular(9), Margin = UIUtils.S(new Padding(5, 4, 5, 0)) };
             
             var inputCrit = new LiteNumberInput(range.Crit.ToString(), unit, LanguageManager.T("Menu.ValueCritColor"), 140, UIColors.TextCrit);
             inputCrit.Padding = UIUtils.S(new Padding(0, 5, 0, 1));
@@ -109,8 +132,9 @@ namespace LiteMonitor.src.UI.Controls
 
             // Layout
             this.Layout += (s, e) => {
-                lblTitle.Location = new Point(UIUtils.S(5), (this.Height - lblTitle.Height) / 2);
-                rightBox.Location = new Point(this.Width - rightBox.Width - UIUtils.S(5), (this.Height - rightBox.Height) / 2);
+
+                rightBox.Location = new Point(Width - rightBox.Width - UIUtils.S(5), (Height - rightBox.Height) / 2);
+                lblTitle.Bounds = new Rectangle(UIUtils.S(5), 0, Math.Max(0, rightBox.Left - UIUtils.S(10)), Height);
             };
             
             // Separator Line
@@ -133,7 +157,7 @@ namespace LiteMonitor.src.UI.Controls
                 Text = text, 
                 AutoSize = true, 
                 MaximumSize = new Size(UIUtils.S(500), 0), // Limit width to trigger wrap? Actual width set in Layout
-                Font = new Font("Microsoft YaHei UI", 8F), 
+                Font = UIFonts.Regular(9),
                 ForeColor = Color.Gray,
                 Dock = DockStyle.Fill
             };
@@ -146,16 +170,6 @@ namespace LiteMonitor.src.UI.Controls
         }
     }
 
-    public static class UIFonts 
-    {
-        public static Font Regular(float size) => new Font("Microsoft YaHei UI", size, FontStyle.Regular);
-        public static Font Bold(float size) => new Font("Microsoft YaHei UI", size, FontStyle.Bold);
-    }
-
-    // =======================================================================
-    // 1. 容器组件
-    // =======================================================================
-
     public class LiteSettingsGroup : Panel
     {
         private TableLayoutPanel _layout;
@@ -164,38 +178,61 @@ namespace LiteMonitor.src.UI.Controls
 
         public LiteSettingsGroup(string title)
         {
-            this.AutoSize = true;
-            this.Dock = DockStyle.Top;
-            this.Padding = new Padding(1); 
-            this.BackColor = UIColors.Border; 
-            // ★★★ 修改：Margin 缩放
-            this.Margin = new Padding(0, 0, 0, UIUtils.S(15)); 
-
-            var inner = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, AutoSize = true };
-            
-            // ★★★ 修改：Height 缩放
-            _header = new Panel { Dock = DockStyle.Top, Height = UIUtils.S(40), BackColor = UIColors.GroupHeader, Padding = new Padding(0, 0, UIUtils.S(10), 0) }; // 增加右侧Padding
-            // ★★★ 修改：Location 缩放
-            var lbl = new Label { 
-                Text = title, Location = new Point(UIUtils.S(15), UIUtils.S(10)), AutoSize = true, 
-                Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold), ForeColor = UIColors.TextMain 
-            };
-            _header.Controls.Add(lbl);
-            // ★★★ 修改：绘图线坐标动态化 (header.Height - 1)
-            _header.Paint += (s, e) => { using(var p = new Pen(UIColors.Border)) e.Graphics.DrawLine(p, 0, _header.Height - 1, _header.Width, _header.Height - 1); };
+            AutoSize = true;
+            AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            Dock = DockStyle.Top;
+            DoubleBuffered = true;
+            Padding = UIUtils.S(new Padding(13, 5, 13, 10));
+            BackColor = UIColors.MainBg;
+            var inner = new Panel { Dock = DockStyle.Top, BackColor = Color.White, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+            _header = new Panel { Dock = DockStyle.Top, Height = UIUtils.S(43), BackColor = Color.White };
+            _header.Controls.Add(new Label {
+                Text = title, Location = new Point(UIUtils.S(7), UIUtils.S(13)), AutoSize = true,
+                Font = UIFonts.Bold(10), ForeColor = UIColors.TextMain
+            });
+            Paint += (_, e) => UIColors.Round(e.Graphics, new Rectangle(0, 0, Width-1, Height-1),
+                UIUtils.S(13), Color.White, UIColors.Border);
 
             _layout = new TableLayoutPanel
             {
                 Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 1,
                 // ★★★ 修改：Padding 缩放
-                Padding = UIUtils.S(new Padding(25, 10, 25, 15)), BackColor = Color.White
+                Padding = UIUtils.S(new Padding(8, 0, 8, 3)), BackColor = Color.White
             };
             _layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
             _layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
 
+            _layout.SuspendLayout();
             inner.Controls.Add(_layout);
             inner.Controls.Add(_header);
             this.Controls.Add(inner);
+        }
+
+        internal void FinishLayout() => _layout.ResumeLayout(true);
+
+        public void ShowFields(bool show) => _layout.Visible = show;
+
+        public void CollapseInitially(Action? onExpand = null)
+        {
+            var title = _header.Controls[0];
+            var button = new LiteButton(LanguageManager.T("Editor.Expand")) { Height = UIUtils.S(30) };
+            button.Width = Math.Max(button.Width, TextRenderer.MeasureText(LanguageManager.T("Editor.Collapse"), button.Font).Width + UIUtils.S(22));
+            bool open = false;
+            ShowFields(false);
+            void Toggle(object? sender, EventArgs e)
+            {
+                open = !open;
+                ShowFields(open);
+                button.Text = LanguageManager.T(open ? "Editor.Collapse" : "Editor.Expand");
+                button.AccessibleName = title.Text + " " + button.Text;
+                if (open) onExpand?.Invoke();
+            }
+            button.AccessibleName = title.Text + " " + button.Text;
+            _header.Cursor = Cursors.Hand;
+            title.Click += Toggle;
+            _header.Click += Toggle;
+            button.Click += Toggle;
+            AddHeaderAction(button);
         }
 
         public void AddHeaderAction(Control action)
@@ -211,12 +248,6 @@ namespace LiteMonitor.src.UI.Controls
             // 手动垂直居中 (Gap on Left)
             action.Location = new Point(UIUtils.S(10), (_header.Height - action.Height) / 2);
             
-            // ★★★ Fix: Draw Bottom Line in Wrapper ★★★
-            wrapper.Paint += (s, e) => {
-                 using(var p = new Pen(UIColors.Border))
-                     e.Graphics.DrawLine(p, 0, wrapper.Height - 1, wrapper.Width, wrapper.Height - 1);
-            };
-
             wrapper.Controls.Add(action);
             _header.Controls.Add(wrapper);
             
@@ -228,8 +259,8 @@ namespace LiteMonitor.src.UI.Controls
             _layout.Controls.Add(item);
             item.Dock = DockStyle.Fill;
             // ★★★ 修改：Margin 缩放
-            if (_colTracker == 0) { item.Margin = UIUtils.S(new Padding(0, 2, 30, 2)); _colTracker = 1; }
-            else { item.Margin = UIUtils.S(new Padding(30, 2, 0, 2)); _colTracker = 0; }
+            if (_colTracker == 0) { item.Margin = UIUtils.S(new Padding(0, 1, 20, 1)); _colTracker = 1; }
+            else { item.Margin = UIUtils.S(new Padding(20, 1, 0, 1)); _colTracker = 0; }
         }
 
         public void AddFullItem(Control item)
@@ -248,35 +279,22 @@ namespace LiteMonitor.src.UI.Controls
 
         public LiteSettingsItem(string text, Control ctrl)
         {
-            // ★★★ 修改：Height/Margin 缩放
-            this.Height = UIUtils.S(40);
-            this.Margin = UIUtils.S(new Padding(0, 2, 40, 2)); 
-            Label = new Label { 
-                Text = text, AutoSize = true, 
-                Font = new Font("Microsoft YaHei UI", 9F), ForeColor = UIColors.TextMain,
-                TextAlign = ContentAlignment.MiddleLeft 
+            Height = UIUtils.S(42);
+            ctrl.AccessibleName = text;
+            if (ctrl is LiteComboBox combo) combo.Inner.AccessibleName = text;
+            if (ctrl is LiteUnderlineInput field) field.Inner.AccessibleName = text;
+            Label = new Label {
+                Text = text, AutoEllipsis = true, Font = UIFonts.Emphasis(text),
+                ForeColor = UIColors.TextSub, TextAlign = ContentAlignment.MiddleLeft
             };
-            // ★★★ 修改：Height 缩放
-            if (ctrl is LiteCheck) ctrl.Height = UIUtils.S(22); 
-            this.Controls.Add(Label);
-            this.Controls.Add(ctrl);
-            this.Layout += (s, e) => {
-                int mid = this.Height / 2;
-                Label.Location = new Point(0, mid - Label.Height / 2);
-                ctrl.Location = new Point(this.Width - ctrl.Width, mid - ctrl.Height / 2);
-            };
-            this.Paint += (s, e) => {
-                using(var p = new Pen(Color.FromArgb(240, 240, 240))) 
-                    e.Graphics.DrawLine(p, 0, Height-1, Width, Height-1);
+            Controls.Add(Label);
+            Controls.Add(ctrl);
+            Layout += (_, _) =>
+            {
+                ctrl.Location = new Point(Width - ctrl.Width, (Height - ctrl.Height) / 2);
+                Label.Bounds = new Rectangle(0, 0, Math.Max(0, ctrl.Left - UIUtils.S(6)), Height);
             };
         }
-    }
-
-
-    public class LiteCard : Panel
-    {
-        public LiteCard() { BackColor = UIColors.CardBg; AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink; Dock = DockStyle.Top; Padding = new Padding(1); }
-        protected override void OnPaint(PaintEventArgs e) { base.OnPaint(e); using (var p = new Pen(UIColors.Border)) e.Graphics.DrawRectangle(p, 0, 0, Width - 1, Height - 1); }
     }
 
     // =======================================================================
@@ -289,21 +307,6 @@ namespace LiteMonitor.src.UI.Controls
         public TextBox Inner;
         private Label _lblUnit;   // 单位 (右侧)
         private Label _lblLabel;  // 标签 (左侧)
-
-        private const int EM_SETCUEBANNER = 0x1501;
-        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Auto)]
-        private static extern Int32 SendMessage(IntPtr hWnd, int msg, int wParam, [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string lParam);
-
-        public string Placeholder
-        {
-            set
-            {
-                if (Inner != null && !Inner.IsDisposed)
-                {
-                    SendMessage(Inner.Handle, EM_SETCUEBANNER, 0, value);
-                }
-            }
-        }
 
         public LiteUnderlineInput(string text, string unit = "", string labelPrefix = "", int width = 160, Color? fontColor = null, HorizontalAlignment align = HorizontalAlignment.Left) 
         {
@@ -319,7 +322,7 @@ namespace LiteMonitor.src.UI.Controls
                 BorderStyle = BorderStyle.None,
                 Dock = DockStyle.Fill,
                 BackColor = Color.White,
-                Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Regular),
+                Font = UIFonts.Emphasis(text),
                 ForeColor = fontColor ?? UIColors.TextSub,
                 TextAlign = align 
             };
@@ -332,7 +335,7 @@ namespace LiteMonitor.src.UI.Controls
                     Text = unit,
                     AutoSize = true, 
                     Dock = DockStyle.Right,
-                    Font = new Font("Microsoft YaHei UI", 8F), 
+                    Font = UIFonts.Regular(9),
                     ForeColor = Color.Gray, 
                     TextAlign = ContentAlignment.BottomRight, 
                     Padding = new Padding(0, 0, 0, 4) 
@@ -348,7 +351,7 @@ namespace LiteMonitor.src.UI.Controls
                     Text = labelPrefix, 
                     AutoSize = true, 
                     Dock = DockStyle.Left,
-                    Font = new Font("Microsoft YaHei UI", 9F), 
+                    Font = UIFonts.Regular(9),
                     ForeColor = fontColor ?? UIColors.TextSub,
                     TextAlign = ContentAlignment.BottomLeft, 
                     Padding = new Padding(0, 0, 4, 3) 
@@ -371,8 +374,6 @@ namespace LiteMonitor.src.UI.Controls
             Inner.BringToFront(); 
         }
 
-        public void SetTextColor(Color c) => Inner.ForeColor = c;
-        public void SetBg(Color c) { Inner.BackColor = c; }
         
         protected override void OnPaint(PaintEventArgs e) {
             var c = Inner.Focused ? UIColors.Primary : Color.LightGray; 
@@ -400,7 +401,7 @@ namespace LiteMonitor.src.UI.Controls
             string label = "",      
             int width = 160, 
             Color? color = null,    
-            int maxLength = 10) 
+            int maxLength = 10, bool allowEmpty = false)
             : base(text, unit, label, width, color, HorizontalAlignment.Center) 
         {
             this.Inner.MaxLength = maxLength;
@@ -417,12 +418,11 @@ namespace LiteMonitor.src.UI.Controls
             {
                 if (string.IsNullOrWhiteSpace(this.Inner.Text) || this.Inner.Text == "." || this.Inner.Text == "-")
                 {
-                    this.Inner.Text = "0";
+                    this.Inner.Text = allowEmpty ? "" : "0";
                 }
             };
         }
         
-        public int ValueInt => int.TryParse(Inner.Text, out int v) ? v : 0;
         public double ValueDouble => double.TryParse(Inner.Text, out double v) ? v : 0.0;
     }
 
@@ -461,7 +461,6 @@ namespace LiteMonitor.src.UI.Controls
     }
 
     // 其他原有组件
-    public class LiteNote : Panel { public LiteNote(string text, int indent = 0) { this.Dock = DockStyle.Top; this.Height = UIUtils.S(32); this.Margin = new Padding(0); var lbl = new Label { Text = text, AutoSize = true, Font = new Font("Microsoft YaHei UI", 8F), ForeColor = Color.Gray, Location = new Point(UIUtils.S(indent), UIUtils.S(10)) }; this.Controls.Add(lbl); } }
     public class LiteComboItem 
     { 
         public string Text { get; set; } 
@@ -479,13 +478,41 @@ namespace LiteMonitor.src.UI.Controls
         }
     }
 
+    internal sealed class EditorField : Panel
+    {
+        public EditorField(Control input, int width)
+        {
+            DoubleBuffered = true;
+            Size = UIUtils.S(new Size(width, 29));
+            BackColor = Color.White;
+            if (input is TextBox text) text.BorderStyle = BorderStyle.None;
+            if (input is NumericUpDown number) number.BorderStyle = BorderStyle.None;
+            input.ForeColor = UIColors.TextMain;
+            input.BackColor = Color.White;
+            input.Font = input is NumericUpDown ? UIFonts.For("0") : UIFonts.Regular(9);
+            Controls.Add(input);
+            input.Enter += (_, _) => Invalidate();
+            input.Leave += (_, _) => Invalidate();
+            Layout += (_, _) =>
+            {
+                int pad = UIUtils.S(6);
+                input.Width = Math.Max(1, Width - 2 * pad);
+                input.Location = new Point(pad, (Height - input.Height) / 2);
+            };
+            PerformLayout();
+        }
+        protected override void OnPaint(PaintEventArgs e) => UIColors.Round(e.Graphics,
+            new Rectangle(0, 0, Width - 1, Height - 1), UIUtils.S(7), Color.White,
+            ContainsFocus ? UIColors.Primary : UIColors.Border);
+    }
+
     public class LiteComboBox : Panel 
     { 
         public ComboBox Inner; 
         
         public LiteComboBox() 
         { 
-            this.Size = new Size(UIUtils.S(110), UIUtils.S(28)); 
+            this.Size = UIUtils.S(new Size(130, 30));
             this.BackColor = Color.White; 
             this.Padding = new Padding(1); 
             
@@ -494,7 +521,7 @@ namespace LiteMonitor.src.UI.Controls
                 DropDownStyle = ComboBoxStyle.DropDownList, 
                 FlatStyle = FlatStyle.Flat, 
                 ForeColor = UIColors.TextSub, 
-                Font = new Font("Microsoft YaHei UI", 9F), 
+                Font = UIFonts.Regular(9),
                 // ★★★ 核心修复：移除 Dock.Fill，改为 None，以便我们可以手动居中它
                 Dock = DockStyle.None, 
                 BackColor = Color.White, 
@@ -504,16 +531,15 @@ namespace LiteMonitor.src.UI.Controls
 
             // ★★★ 新增：手动布局以实现垂直居中 ★★★
             this.Layout += (s, e) => {
-                Inner.Width = this.Width - 2; // 减去边框宽度
-                Inner.Location = new Point(1, (this.Height - Inner.Height) / 2);
+                int pad = UIUtils.S(6);
+                Inner.SetBounds(pad, (Height - Inner.Height) / 2, Math.Max(1, Width - pad * 2), Inner.Height);
             };
+            Inner.Enter += (_, _) => Invalidate();
+            Inner.Leave += (_, _) => Invalidate();
+            Paint += (_, e) => UIColors.Round(e.Graphics, new Rectangle(0, 0, Width-1, Height-1),
+                UIUtils.S(7), Color.White, Inner.Focused ? UIColors.Primary : UIColors.Border);
+        }
 
-            this.Paint += (s, e) => { 
-                using (var p = new Pen(UIColors.Border)) 
-                    e.Graphics.DrawRectangle(p, 0, 0, Width - 1, Height - 1); 
-            }; 
-        } 
-        
         public object SelectedItem { get => Inner.SelectedItem; set => Inner.SelectedItem = value; } 
         public int SelectedIndex { get => Inner.SelectedIndex; set => Inner.SelectedIndex = value; } 
         public ComboBox.ObjectCollection Items => Inner.Items; 
@@ -557,7 +583,7 @@ namespace LiteMonitor.src.UI.Controls
     }
     public class LiteLink : Label
     {
-        private Color _normalColor = Color.DodgerBlue;
+        private Color _normalColor = UIColors.Primary;
         private Color _hoverColor = Color.FromArgb(0, 100, 200);
 
         public LiteLink(string text, Action onClick = null)
@@ -566,7 +592,7 @@ namespace LiteMonitor.src.UI.Controls
             this.AutoSize = true;
             this.Cursor = Cursors.Hand;
             this.ForeColor = _normalColor;
-            this.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Underline);
+            this.Font = UIFonts.For(text, 9, FontStyle.Underline);
             
             if (onClick != null)
                 this.Click += (s, e) => { if (this.Enabled) onClick(); };
@@ -599,118 +625,150 @@ namespace LiteMonitor.src.UI.Controls
     // =======================================================================
 
 
-    public class LiteCheck : CheckBox { public LiteCheck(bool val, string text = "") { Checked = val; AutoSize = true; Cursor = Cursors.Hand; Text = text; Padding = UIUtils.S(new Padding(2)); ForeColor = UIColors.TextSub; Font = new Font("Microsoft YaHei UI", 9F); } }
-    
-    public class LiteButton : Button 
-    { 
-        private bool _dashed;
-        
-        public LiteButton(string t, bool p = false, bool dashed = false) 
-        { 
-            Text = t; 
-            _dashed = dashed;
-            Size = new Size(UIUtils.S(80), UIUtils.S(32)); 
-            FlatStyle = FlatStyle.Flat; 
-            Cursor = Cursors.Hand; 
-            Font = new Font("Microsoft YaHei UI", 9F); 
-            
-            if (p) 
-            { 
-                BackColor = UIColors.Primary; 
-                ForeColor = Color.White; 
-                FlatAppearance.BorderSize = 0; 
-            } 
-            else if (dashed)
-            {
-                BackColor = Color.Transparent;
-                ForeColor = UIColors.TextSub;
-                FlatAppearance.BorderSize = 0;
-            }
-            else 
-            { 
-                BackColor = Color.White; 
-                ForeColor = UIColors.TextMain; 
-                FlatAppearance.BorderColor = UIColors.Border; 
-            } 
-        } 
+    // 开关始终只绘制轨道和滑块，说明文字交给独立的 Label。
+    public sealed class LiteCheck : CheckBox
+    {
+        public LiteCheck(bool value)
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.Opaque, true);
+            AutoSize = false;
+            Size = UIUtils.S(new Size(36, 24));
+            Checked = value;
+            Cursor = Cursors.Hand;
+        }
+
+        public Control WithCaption(string caption)
+        {
+            AccessibleName = caption;
+            Margin = Padding.Empty;
+            var row = new FlowLayoutPanel {
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                WrapContents = false, Margin = Padding.Empty
+            };
+            var label = new Label {
+                Text = caption, Font = UIFonts.Emphasis(caption), AutoSize = true,
+                Anchor = AnchorStyles.Left, ForeColor = UIColors.TextSub,
+                Margin = new Padding(UIUtils.S(4), 0, 0, 0), Cursor = Cursors.Hand,
+                UseMnemonic = false
+            };
+            label.Click += (_, _) => { if (Enabled) { Focus(); OnClick(EventArgs.Empty); } };
+            row.Controls.AddRange([this, label]);
+            return row;
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            base.OnPaint(e);
-            if (_dashed)
-            {
-                using (var pen = new Pen(Color.LightGray, 1.5f) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dash })
-                {
-                    e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
-                }
-            }
+            var g = e.Graphics;
+            g.Clear(BackColor);
+            DrawTrack(g, ClientRectangle, Checked, Enabled);
+            if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, ClientRectangle);
+        }
+
+        internal static void DrawTrack(Graphics g, Rectangle bounds, bool? value, bool enabled)
+        {
+            int h = bounds.Height * 3 / 4, w = bounds.Width - 3, pad = Math.Max(2, h / 9);
+            int x = bounds.X + 1, y = bounds.Y + (bounds.Height - h) / 2;
+            var fill = !enabled ? UIColors.Border : value switch
+            { true => UIColors.Primary, null => Color.FromArgb(81, 150, 147), false => Color.FromArgb(153, 170, 182) };
+            UIColors.Round(g, new Rectangle(x, y, w, h), h / 2, fill);
+            int offset = value switch { true => w - h, null => (w - h) / 2, false => 0 };
+            g.FillEllipse(Brushes.White, x + pad + offset, y + pad, h - 2 * pad, h - 2 * pad);
+            if (!value.HasValue)
+                g.FillRectangle(UIUtils.GetBrush("#007D79"), x + w / 2 - h / 5, y + h / 2 - 1, 2 * (h / 5), 2);
         }
     }
-    public class LiteNavBtn : Button { private bool _isActive; public bool IsActive { get => _isActive; set { _isActive = value; Invalidate(); } } public LiteNavBtn(string text) { Text = "  " + text; Size = new Size(UIUtils.S(150), UIUtils.S(40)); FlatStyle = FlatStyle.Flat; FlatAppearance.BorderSize = 0; TextAlign = ContentAlignment.MiddleLeft; Font = new Font("Microsoft YaHei UI", 10F); Cursor = Cursors.Hand; Margin = UIUtils.S(new Padding(5, 2, 5, 2)); BackColor = UIColors.SidebarBg; ForeColor = UIColors.TextMain; } protected override void OnPaint(PaintEventArgs e) { Color bg = _isActive ? UIColors.NavSelected : (ClientRectangle.Contains(PointToClient(Cursor.Position)) ? UIColors.NavHover : UIColors.SidebarBg); using (var b = new SolidBrush(bg)) e.Graphics.FillRectangle(b, ClientRectangle); if (_isActive) { using (var b = new SolidBrush(UIColors.Primary)) e.Graphics.FillRectangle(b, 0, UIUtils.S(8), UIUtils.S(3), Height - UIUtils.S(16)); Font = new Font(Font, FontStyle.Bold); } else { Font = new Font(Font, FontStyle.Regular); } TextRenderer.DrawText(e.Graphics, Text, Font, new Point(UIUtils.S(12), UIUtils.S(9)), UIColors.TextMain); } protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); Invalidate(); } protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); Invalidate(); } }
-    public class LiteSortBtn : Button { public LiteSortBtn(string txt) { Text = txt; Size = new Size(UIUtils.S(24), UIUtils.S(24)); FlatStyle = FlatStyle.Flat; FlatAppearance.BorderSize = 0; BackColor = Color.FromArgb(245, 245, 245); ForeColor = Color.DimGray; Cursor = Cursors.Hand; Font = new Font("Microsoft YaHei UI", 7F, FontStyle.Bold); Margin = new Padding(0); } }
-    
-    // ★★★ New: Header Button (Variable Width) ★★★
-    public class LiteHeaderBtn : Button 
-    { 
-        public LiteHeaderBtn(string txt) 
-        { 
-            Text = txt; 
-            FlatStyle = FlatStyle.Flat; 
-            FlatAppearance.BorderSize = 0; 
-            BackColor = Color.FromArgb(225, 225, 225); 
-            ForeColor = Color.DimGray; 
-            Cursor = Cursors.Hand; 
-            Font = new Font("Microsoft YaHei UI", 8F, FontStyle.Bold); 
-            Margin = new Padding(0);
-            
-            // Auto Width
-            int w = TextRenderer.MeasureText(txt, Font).Width + UIUtils.S(16);
-            Size = new Size(w, UIUtils.S(24));
-        } 
-        public void SetColor(Color c) { ForeColor = c; }
+
+    internal static class LiteNamePrompt
+    {
+        internal static string? Ask(IWin32Window owner, string title, string initial = "")
+        {
+            using var prompt = new Form { Text = title, FormBorderStyle = FormBorderStyle.FixedDialog,
+                StartPosition = FormStartPosition.CenterParent, ClientSize = UIUtils.S(new Size(322, 120)), MaximizeBox = false, MinimizeBox = false,
+                BackColor = UIColors.MainBg, Font = UIFonts.Regular(9) };
+            var input = new TextBox { Text = initial, Width = UIUtils.S(282), Location = new Point(UIUtils.S(20),UIUtils.S(20)) };
+            var ok = new LiteButton(LanguageManager.T("Menu.OK"), true) { DialogResult = DialogResult.OK,
+                Location = new Point(UIUtils.S(224), UIUtils.S(66)) };
+            prompt.Controls.AddRange([input, ok]);
+            prompt.AcceptButton = ok;
+            if (prompt.ShowDialog(owner) != DialogResult.OK) return null;
+            return input.Text.Trim();
+        }
     }
 
-    
-    /// <summary>
-    /// 终极防闪烁面板
-    /// 1. 开启双缓冲合成
-    /// 2. 拦截背景擦除 (消除白屏闪烁的关键)
-    /// </summary>
+    public class LiteButton : Button
+    {
+        public LiteButton(string t, bool p = false, bool dashed = false)
+        {
+            Text = t;
+            Font = UIFonts.Emphasis(t);
+            Size = new Size(Math.Max(UIUtils.S(78), TextRenderer.MeasureText(t, Font).Width + UIUtils.S(24)), UIUtils.S(34));
+            FlatStyle = FlatStyle.Flat;
+            FlatAppearance.BorderSize = 0;
+            Cursor = Cursors.Hand;
+            BackColor = p ? UIColors.Primary : Color.White;
+            ForeColor = p ? Color.White : UIColors.TextMain;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.Clear(Parent?.BackColor ?? UIColors.MainBg);
+            var fill = BackColor;
+            bool plain = fill.ToArgb() == Color.White.ToArgb();
+            if (Enabled && Text.Length > 0 && !Text.StartsWith("#") && ClientRectangle.Contains(PointToClient(Cursor.Position)))
+                fill = plain ? UIColors.MainBg : ControlPaint.Dark(fill, 0.05f);
+            UIColors.Round(e.Graphics, new Rectangle(0, 0, Width-1, Height-1), UIUtils.S(8), fill,
+                plain ? UIColors.Border : null);
+            TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, Enabled ? ForeColor : SystemColors.GrayText,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+            if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -4, -4));
+        }
+    }
+
+    public class LiteNavBtn : Button
+    {
+        public bool IsActive { get; set; }
+        private readonly string _glyph;
+        private readonly Font _icons = new("Segoe MDL2 Assets", 11);
+
+        public LiteNavBtn(string text, string glyph)
+        {
+            _glyph = glyph;
+            Text = text;
+            Size = UIUtils.S(new Size(158, 39));
+            Margin = UIUtils.S(new Padding(11, 2, 11, 2));
+            Font = UIFonts.Emphasis(text, 10);
+            FlatStyle = FlatStyle.Flat;
+            FlatAppearance.BorderSize = 0;
+            Cursor = Cursors.Hand;
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(UIColors.SidebarBg);
+            var ink = IsActive ? UIColors.Primary : UIColors.TextSub;
+            if (IsActive || ClientRectangle.Contains(PointToClient(Cursor.Position)))
+                UIColors.Round(g, new Rectangle(0, 0, Width-1, Height-1), UIUtils.S(9), IsActive ? UIColors.NavSelected : UIColors.NavHover);
+            if (IsActive)
+                UIColors.Round(g, new Rectangle(0, Height/4, UIUtils.S(3), Height/2), 2, ink);
+            var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
+            TextRenderer.DrawText(g, _glyph, _icons, new Rectangle(UIUtils.S(12), 0, UIUtils.S(24), Height), ink, flags);
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(UIUtils.S(40), 0, Width - UIUtils.S(45), Height), ink, flags);
+            if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(ClientRectangle, -4, -4));
+        }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _icons.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+
     public class BufferedPanel : Panel
     {
         public BufferedPanel()
         {
-            // 开启所有标准的双缓冲标志
-            this.DoubleBuffered = true;
-            this.SetStyle(ControlStyles.AllPaintingInWmPaint | 
-                          ControlStyles.UserPaint | 
-                          ControlStyles.OptimizedDoubleBuffer | 
-                          ControlStyles.ResizeRedraw |
-                          ControlStyles.ContainerControl, true); // 确保它作为容器被优化
-            this.UpdateStyles();
-        }
-
-        protected override CreateParams CreateParams
-        {
-            get
-            {
-                CreateParams cp = base.CreateParams;
-                cp.ExStyle |= 0x02000000; // WS_EX_COMPOSITED
-                return cp;
-            }
-        }
-
-        // ★★★ 核心修复：拦截 WM_ERASEBKGND ★★★
-        // Windows 默认会先用背景色清除窗口，这会导致一瞬间的“白屏”或“黑屏”。
-        // 我们直接返回 1 (true)，告诉 Windows“我已经擦除过了，你别管”，从而消灭闪烁。
-        protected override void WndProc(ref Message m)
-        {
-            if (m.Msg == 0x0014) // WM_ERASEBKGND
-            {
-                m.Result = (IntPtr)1;
-                return;
-            }
-            base.WndProc(ref m);
+            DoubleBuffered = true;
+            ResizeRedraw = true;
         }
     }
 }

@@ -1,4 +1,4 @@
-# LiteMonitor 设置模块开发规范
+# SlimMonitor 设置模块开发规范
 
 > **重要**：在修改设置模块的任何代码之前，必须阅读并遵守本规范。
 
@@ -56,7 +56,7 @@ group.AddToggle(this, "Menu.ShowSeconds",
 *   **检查 `AppActions`**：如果你的设置修改后需要立即生效（例如重启定时器、重载主题），请将逻辑添加到 `AppActions.ApplyAllSettings` 中。
 
 ### ❌ 禁止做法 (DON'Ts)
-*   **严禁**在具体的设置子页面（如 `PluginPage`）中调用 `Settings.Save()`。保存操作必须是原子性的，只能由主设置窗口触发。
+*   **严禁**在具体的设置子页面中调用 `Settings.Save()`。保存操作必须是原子性的，只能由主设置窗口触发。
 *   **严禁**从 UI 代码中直接修改 `Settings.Instance`。必须始终使用 `SettingsPageBase` 提供的 `Config` 属性。
 *   **严禁**在 `SettingsChanger` 中添加副作用调用（如 `SyncToLanguage`）。该类应保持纯逻辑性。
 

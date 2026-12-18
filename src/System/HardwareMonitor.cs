@@ -4,17 +4,16 @@ using System.Threading.Tasks;
 using System.Runtime.InteropServices; // ★★★ 新增：引用用于内存修剪的库
 using System.Reflection; // ★★★ 新增：用于反射关闭历史记录
 using LibreHardwareMonitor.Hardware;
-using LiteMonitor.src.Core;
+using SlimMonitor.src.Core;
 using System.Linq;
 using System.Threading;
 
-namespace LiteMonitor.src.SystemServices
+namespace SlimMonitor.src.SystemServices
 {
     public sealed class HardwareMonitor : IDisposable
     {
         #region Singleton & Events
         public static HardwareMonitor? Instance { get; private set; }
-        public event Action? OnValuesUpdated;
         #endregion
 
         #region Private Fields
@@ -27,7 +26,49 @@ namespace LiteMonitor.src.SystemServices
         private readonly NetworkManager _networkManager;
         private readonly DiskManager _diskManager;
         private readonly FpsCounter _fpsCounter;
-        private readonly DriverInstaller _driverInstaller;
+        private readonly ExtendedMonitor _extended = new();
+        private sealed class Sources
+        {
+            internal readonly ExtraMetric[] Counters;
+            internal readonly ExtraMetric[] Frames;
+            internal readonly bool Fps, BasicGpu;
+            internal readonly Dictionary<string, Dictionary<(string, string), string>> Sensors;
+
+            internal Sources(Settings settings)
+            {
+                var enabled = settings.MonitorItems.Where(m => m.Source != null &&
+                    (settings.OnPanel(m) || (settings.ShowTaskbar && m.VisibleInTaskbar))).ToList();
+                Sensors = enabled.Where(m => m.Source!.IsSensor).GroupBy(m => m.Source!.Root)
+                    .ToDictionary(g => g.Key, g => g.DistinctBy(m => (m.Source!.Target, m.Source.Sensor))
+                        .ToDictionary(m => (m.Source!.Target, m.Source.Sensor), m => m.Key));
+                var others = enabled.Select(m => m.Source!).Where(m => !m.IsSensor);
+                Frames = others.Where(m => m.Kind is "Low1" or "Low01" or "FrameTime").ToArray();
+                BasicGpu = NvidiaMetrics.Supports(settings);
+                Fps = Frames.Length != 0 || settings.IsAnyEnabled("FPS");
+                Counters = others.Where(m => m.Kind is not ("Low1" or "Low01" or "FrameTime")).ToArray();
+            }
+        }
+
+        private volatile Sources _sources;
+        private volatile Dictionary<string, float> _sensors = new();
+        private volatile bool _disposed;
+
+        public IReadOnlyList<ExtraMetric> DiscoverSensors()
+        {
+            lock (_lock)
+            {
+                if (_disposed) return [];
+                var result = new List<ExtraMetric>();
+                foreach (var hw in _computer.Hardware)
+                {
+                    try { UpdateWithSubHardware(hw); }
+                    catch (Exception e) { System.Diagnostics.Debug.WriteLine(e.Message); }
+                    result.AddRange(ExtraMetric.Sensors(hw));
+                }
+                return result;
+            }
+        }
+
         private readonly HardwareValueProvider _valueProvider;
 
         // 性能计数器管理器
@@ -37,26 +78,30 @@ namespace LiteMonitor.src.SystemServices
         
         // 状态标记 (防止并发重载)
         private volatile bool _isReloading = false;
-        private volatile bool _isOpening = false;
+        private volatile bool _isOpening = true;
         private bool _gpuMapRepairAttempted = false;
+        private volatile bool _cpuTemperatureAvailable = true;
+        internal bool CpuTemperatureMissing => !_isOpening && !_cpuTemperatureAvailable && _cfg.IsAnyEnabled("CPU.Temp");
 
         // 计时器相关
-        private long _tickCounter = 0;
-        private double _secondAccumulator = 0;
-        private long _secondsCounter = 0;
-        private DateTime _lastTrafficTime = DateTime.Now;
+        private long _lastTrafficTime = Environment.TickCount64;
+        private long _nextTrafficSave = Environment.TickCount64 + 5000;
+        private long _nextSlowScan;
+        private long _nextDiskScan;
         #endregion
 
         #region Public Properties
         // [新增] 允许 UI 层访问原始硬件树（用于硬件信息面板）
         public IComputer ComputerInstance => _computer;
         public object SyncLock => _lock;
+        internal Dictionary<string, float> FreshReadings => _valueProvider.FreshReadings;
         #endregion
 
         #region Constructor
         public HardwareMonitor(Settings cfg)
         {
             _cfg = cfg;
+            _sources = new Sources(cfg);
             Instance = this;
 
             // 1. 初始化 Computer
@@ -82,8 +127,8 @@ namespace LiteMonitor.src.SystemServices
                 // 开启电池监控
                 IsBatteryEnabled = true,
 
-                // 顺便确保 PSU 也关闭（通常不需要监控电源模块，除非是高端 Corsair 电源）
-                IsPsuEnabled = false
+                IsPsuEnabled = _cfg.ScanPowerDevices,
+                IsPowerMonitorEnabled = _cfg.ScanPowerDevices
             };
 
             // ★★★ [新增] 1. 初始化计数器管理器 (必须在 ValueProvider 之前) ★★★
@@ -93,8 +138,7 @@ namespace LiteMonitor.src.SystemServices
             _sensorMap = new SensorMap();
             _networkManager = new NetworkManager(_perfCounterManager);
             _diskManager = new DiskManager();
-            _driverInstaller = new DriverInstaller(cfg, ReloadComputerSafe, ReleaseComputerForDriverInstall);
-            _fpsCounter = new FpsCounter(_driverInstaller); // <--- 新增
+            _fpsCounter = new FpsCounter();
 
             // ★★★ [修改] 2. 将 Manager 注入给 ValueProvider ★★★
             _valueProvider = new HardwareValueProvider(
@@ -118,55 +162,44 @@ namespace LiteMonitor.src.SystemServices
 
         public float? Get(string key)
         {
-            return _isOpening ? _valueProvider.GetStartupValue(key) : _valueProvider.GetValue(key);
+            if (_disposed) return null;
+            if (key.StartsWith("EXT.", StringComparison.Ordinal))
+            {
+                if (_sensors.TryGetValue(key, out float raw)) return raw;
+                return _extended.Get(key);
+            }
+            if (_isOpening) return _valueProvider.GetStartupValue(key);
+            var reading = _valueProvider.GetValue(key);
+            if (key == "CPU.Temp") _cpuTemperatureAvailable = reading is > 0;
+            return reading;
         }
 
         public string GetNetworkIP() => _networkManager.GetCurrentIP();
 
-        // ★★★ 新增：允许主程序手动触发驱动检查 (用于解决启动弹窗冲突) ★★★
-        public Task SmartCheckDriver() => _driverInstaller.SmartCheckDriver();
-
         // ★★★ [新增] 动态刷新硬件配置 (热切换) ★★★
         public void RefreshHardwareConfig()
         {
-            // 1. 计算期望状态
-            bool targetState = ShouldEnableController();
-
-            // 2. 检查当前状态 (无需加锁，bool读写原子且 IsControllerEnabled 只是个属性)
-            bool currentState = _computer.IsControllerEnabled;
-
-            // 3. 如果状态一致，无需操作
-            if (targetState == currentState) return;
-
-            // ★★★ [需求变更] 关闭风扇/水泵不需要重载，仅首次开启时重载 ★★★
-            // 避免关闭监控项时触发重载导致软件短暂卡顿或设备重连
-            // 如果当前已开启 (true) 且目标是关闭 (false)，则保持开启状态，不执行重载
-            if (currentState && !targetState)
-            {
-                System.Diagnostics.Debug.WriteLine($"[HotSwap] Controller disable requested but ignored to avoid reload (Latch Mode).");
-                return;
-            }
-
-            // 4. 状态变更 (False -> True)，触发异步重载
-            System.Diagnostics.Debug.WriteLine($"[HotSwap] Controller State Change: {currentState} -> {targetState}");
-
-            // Fire-and-forget 异步任务，避免阻塞 UI
-            Task.Run(() =>
-            {
-                // 更新配置属性
-                _computer.IsControllerEnabled = targetState;
-
-                // 触发安全重载
-                // 由于 ReloadComputerSafe 全程持有 _lock，
-                // 而 UpdateAll 和 GetValue 都改用了 TryEnter，
-                // 所以这里会独占 _lock 几秒钟，期间 UI 不会卡死（只会显示空数据）。
-                ReloadComputerSafe();
-            });
+            if (_disposed) return;
+            _sources = new Sources(_cfg);
+            if (_computer.IsControllerEnabled != ShouldEnableController() ||
+                _computer.IsPsuEnabled != _cfg.ScanPowerDevices ||
+                _computer.IsPowerMonitorEnabled != _cfg.ScanPowerDevices)
+                Task.Run(ReloadComputerSafe);
         }
 
         public void UpdateAll()
         {
+            if (_disposed) return;
+            FreshReadings.Clear();
+            _perfCounterManager.Update(_cfg);
+            var sources = _sources;
+            _fpsCounter.Update(sources.Fps, sources.Frames.Length != 0);
+            _extended.Refresh(sources.Counters);
             if (_isOpening) return;
+            var readings = sources.Sensors.Count == 0 && sources.Frames.Length == 0 ? null : new Dictionary<string, float>();
+            if (sources.Frames.Length > 0 && _fpsCounter.CurrentFrames() is { } frames)
+                foreach (var metric in sources.Frames)
+                    if (frames.Read(metric.Kind) is float stat) readings![metric.Key] = stat;
 
             // [Fix #290] 标记是否需要触发重载（因硬件变更或故障）
             bool needsReload = false;
@@ -184,23 +217,47 @@ namespace LiteMonitor.src.SystemServices
                 lock (_lock)
                 {
                     // 每十分钟兜底重建后，同步取值缓存，避免继续使用旧传感器对象。
+                    if (_disposed) return;
                     if (_sensorMap.EnsureFresh(_computer, _cfg))
                         _valueProvider.PreCacheAllSensors(_sensorMap);
 
-                    // 3秒一次 (慢速扫描)
-                    bool isSlowScanTick = (_secondsCounter % 3 == 0); 
-                    // 10秒一次 (磁盘后台扫描)
-                    bool needDiskBgScan = (_secondsCounter % 10 == 0);
+                    long now = Environment.TickCount64;
+                    bool isSlowScanTick = now >= _nextSlowScan;
+                    bool checkAlerts = _cfg.AlertTempEnabled && isSlowScanTick;
+                    bool needDiskBgScan = now >= _nextDiskScan;
+                    if (isSlowScanTick) _nextSlowScan = now + 3000;
+                    if (needDiskBgScan) _nextDiskScan = now + 10000;
                     bool repairGpuMapAfterLoop = false;
 
                     foreach (var hw in _computer.Hardware)
                     {
-                        if (hw.HardwareType == HardwareType.Cpu && requirements.NeedCpu) { hw.Update(); continue; }
+                        if (sources.Sensors.Count > 0 && sources.Sensors.TryGetValue(hw.Identifier.ToString(), out var wanted))
+                        {
+                            try
+                            {
+                                UpdateWithSubHardware(hw);
+                                ReadSensors(hw, wanted, readings!);
+                                if (hw.HardwareType == HardwareType.Network && requirements.NeedNet)
+                                    _networkManager.ProcessUpdate(hw, _cfg, timeDelta, isSlowScanTick, alreadyUpdated: true);
+                                if (HardwareScanner.IsGpuHardware(hw) && ShouldRepairGpuSensorMap()) repairGpuMapAfterLoop = true;
+                            }
+                            catch (Exception e) { System.Diagnostics.Debug.WriteLine(e.Message); }
+                            continue;
+                        }
+                        if (hw.HardwareType == HardwareType.Cpu)
+                        {
+                            if (requirements.NeedCpu || ShouldProbeTemperature(_cfg.IsAnyEnabled("CPU.Temp"),
+                                    _cfg.AlertTempEnabled, _cpuTemperatureAvailable, isSlowScanTick))
+                                hw.Update();
+                            continue;
+                        }
                         
                         // [Fix #290] 显卡防闪退保护：双显卡切换时 Update 可能抛出异常
-                        if (IsGpu(hw) && requirements.NeedGpu) 
+                        if (HardwareScanner.IsGpuHardware(hw) && (requirements.NeedGpu || checkAlerts))
                         { 
-                            if (!requirements.ForceAll && !ShouldUpdateGpuHardware(hw)) continue;
+                            if (!ShouldUpdateGpuHardware(hw)) continue;
+                            if (hw.HardwareType == HardwareType.GpuNvidia && sources.BasicGpu &&
+                                _valueProvider.TryReadNvidia()) continue;
 
                             try
                             {
@@ -220,22 +277,19 @@ namespace LiteMonitor.src.SystemServices
 
                         if (hw.HardwareType == HardwareType.Network && requirements.NeedNet)
                         {
-                            // ★★★ 修复：使用正确的 timeDelta，而不是 requirements.TimeDelta (它是0) ★★★
                             _networkManager.ProcessUpdate(hw, _cfg, timeDelta, isSlowScanTick);
                             continue;
                         }
-                        if (hw.HardwareType == HardwareType.Storage && requirements.NeedDisk)
+                        if (hw.HardwareType == HardwareType.Storage && (requirements.NeedDisk || checkAlerts))
                         {
                             _diskManager.ProcessUpdate(hw, _cfg, isSlowScanTick, needDiskBgScan);
                             continue;
                         }
                         
                         // 递归更新主板 (Motherboard / SuperIO)
-                        if (IsMoboOrCooler(hw) && requirements.NeedMobo)
+                        if (IsMoboOrCooler(hw) && (requirements.NeedMobo || checkAlerts))
                         {
                              // ★★★ [优化] 降低更新频率：主板传感器每 3 秒更新一次，减少 I/O 阻塞 ★★★
-                             // [Fix] 无论是否 ForceAll (WebServer)，只要是 SuperIO 这种慢速设备，
-                             // 都必须强制跟随慢速扫描周期 (isSlowScanTick)，禁止高频更新。
                              if (isSlowScanTick)
                              {
                                  UpdateWithSubHardware(hw);
@@ -250,10 +304,9 @@ namespace LiteMonitor.src.SystemServices
                     }
                 }
                 
-                // 任务错峰执行 (调用 SystemOptimizer)
-                SystemOptimizer.RunMaintenanceTasks(_secondsCounter);
                 
-                OnValuesUpdated?.Invoke();
+                if (readings != null) _sensors = readings;
+                else if (_sensors.Count > 0) _sensors = new();
             }
             catch { }
 
@@ -280,10 +333,22 @@ namespace LiteMonitor.src.SystemServices
             }
         }
 
-        public void CleanMemory(Action<int>? onProgress = null) => SystemOptimizer.CleanMemory(onProgress);
+        internal static void ReadSelected(IHardware root, IEnumerable<ExtraMetric> selected, Dictionary<string, float> readings)
+        {
+            ReadSensors(root, selected.ToDictionary(m => (m.Target, m.Sensor), m => m.Key), readings);
+        }
+
+        private static void ReadSensors(IHardware root, Dictionary<(string, string), string> wanted, Dictionary<string, float> readings)
+        {
+            foreach (var (_, sensor) in ExtraMetric.Enumerate(root))
+                if (wanted.TryGetValue((sensor.Identifier.ToString(), sensor.Name), out var key) &&
+                    sensor.Value is float value && float.IsFinite(value)) readings[key] = value;
+        }
 
         public void Dispose()
         {
+            _disposed = true;
+            _extended.Dispose();
             // ★★★ 核心修复：加锁！防止与正在运行的 UpdateAll() 冲突 ★★★
             lock (_lock)
             {
@@ -300,10 +365,11 @@ namespace LiteMonitor.src.SystemServices
             }
 
             _valueProvider.Dispose();
-            _perfCounterManager.Dispose(); // ★★★ [新增] 释放计数器资源 ★★★
-            _fpsCounter.Dispose(); // <--- 新增
-            _networkManager.ClearCache();
-            _diskManager.ClearCache(); // 漏掉的，补上
+            _perfCounterManager.Dispose();
+            _fpsCounter.Dispose();
+            _networkManager.Dispose();
+            _diskManager.ClearCache();
+            if (Instance == this) Instance = null;
         }
         #endregion
 
@@ -311,23 +377,20 @@ namespace LiteMonitor.src.SystemServices
 
         private void InitializeAsync()
         {
-            Task.Run(async () =>
+            Task.Run(() =>
             {
-                _isOpening = true;
                 try
                 {
-                    // ★★★ [新增] 启动计数器预热 (不阻塞主 UI) ★★★
-                    _perfCounterManager.InitializeAsync();
-
                     lock (_lock)
                     {
                         // LHM 打开双 Nvidia 显卡时可能很慢。启动阶段 Get() 已改走性能计数器兜底，
                         // 这里继续加锁只会让设置页等硬件树稳定，不会拖住 CPU/MEM/DISK 首屏数据。
+                        if (_disposed) return;
                         _computer.Open();
                         WarmUpMotherboardSensors();
                         WarmUpBatterySensors();
 
-                        // 仅在启用 GPU 监控或网页服务时预热显卡，确保延迟出现的传感器能进入映射。
+                        // 预热已启用的 GPU 传感器。
                         _sensorMap.Rebuild(_computer, _cfg);
                         
                         // ★★★ [新增] 静态化预热：将所有传感器对象存入 Provider 缓存 ★★★
@@ -343,12 +406,9 @@ namespace LiteMonitor.src.SystemServices
 
                         lock (_lock)
                         {
-                            DisableSensorHistory();
+                            if (!_disposed) DisableSensorHistory();
                         }
 
-                        // 优化 T1：启动后大扫除
-                        GC.Collect(2, GCCollectionMode.Forced, true, true);
-                        SystemOptimizer.TrimWorkingSet();
                     });
                 }
                 catch (Exception ex)
@@ -367,7 +427,7 @@ namespace LiteMonitor.src.SystemServices
         {
             // 检查是否开启了任何需要读取外部控制器的监控项。
             // 主板温度走 Motherboard/SuperIO 硬件树，不应该因此打开 Controller 扫描。
-            if (_cfg.IsAnyEnabled("CPU.Fan")) return true;
+            if (_cfg.ScanControllers || _cfg.IsAnyEnabled("CPU.Fan")) return true;
             if (_cfg.IsAnyEnabled("CPU.Pump")) return true;
             if (_cfg.IsAnyEnabled("CASE.Fan")) return true;
             return false;
@@ -403,70 +463,34 @@ namespace LiteMonitor.src.SystemServices
 
         private double UpdateTiming()
         {
-            // 1. 统一心跳计数 (假设 UpdateAll 约 1秒调用一次)
-            _tickCounter++;
-            
-            // 2. 计算精确时间差 (仅用于网速计算)
-            DateTime now = DateTime.Now;
-            double timeDelta = (now - _lastTrafficTime).TotalSeconds;
+            long now = Environment.TickCount64;
+            double seconds = (now - _lastTrafficTime) / 1000d;
             _lastTrafficTime = now;
-            if (timeDelta > 5.0) timeDelta = 0; // 防止休眠唤醒后的数据突刺
-
-            // ★★★ [智能处理] 刷新率自适应逻辑 ★★★
-            // 无论 UpdateAll 是 300ms 调一次还是 2s 调一次，
-            // 我们都将时间累加，直到凑满 1秒，才增加 _secondsCounter。
-            // 这样后续的 % 60, % 600 逻辑就是基于"真实时间"，而非"调用次数"。
-            _secondAccumulator += timeDelta;
-            while (_secondAccumulator >= 1.0)
+            if (now >= _nextTrafficSave)
             {
-                _secondAccumulator -= 1.0;
-                _secondsCounter++;
+                _nextTrafficSave = now + 60000;
+                TrafficLogger.Save();
             }
-
-            return timeDelta;
+            return seconds > 5 ? 0 : seconds;
         }
 
-        private (bool ForceAll, bool NeedCpu, bool NeedGpu, bool NeedMem, bool NeedNet, bool NeedDisk, bool NeedBat, bool NeedMobo, double TimeDelta) CheckUpdateRequirements()
+        internal static bool ShouldProbeTemperature(bool visible, bool alert, bool available, bool slowScan)
+            => (visible && available) || (slowScan && (visible || alert));
+
+        private (bool NeedCpu, bool NeedGpu, bool NeedMem, bool NeedNet, bool NeedDisk, bool NeedBat, bool NeedMobo) CheckUpdateRequirements()
         {
-            // === [优化开始] 精细化判断更新需求 ===
-        
-            // 1. 获取计数器状态
             bool useCounter = _cfg.UseWinPerCounters && _perfCounterManager.IsInitialized;
-            
-            // ★★★ [优化] 全量更新判断 ★★★
-            // 如果开启了 WebServer，则需要强制更新所有硬件，因为网页端可能会查看主界面未开启的项目
-            bool forceAll = _cfg.WebServerEnabled;
+            bool needDisk = _cfg.IsAnyEnabled("DISK.Temp") ||
+                (_cfg.IsAnyEnabled("DISK") && (!useCounter || !_perfCounterManager.DiskReady || !string.IsNullOrEmpty(_cfg.PreferredDisk)));
+            bool needMobo = _cfg.IsAnyEnabled("MOBO") || ShouldEnableController();
 
-            // 2. CPU: 总是需要 (因为 LHM 要读温度)
-            bool needCpu = forceAll || _cfg.IsAnyEnabled("CPU");
-            
-            // 3. 显卡: 总是需要
-            bool needGpu = forceAll || _cfg.IsAnyEnabled("GPU");
-            
-            // 4. ★★★ [优化 1] 内存: 如果走了计数器，就不需要 LHM 轮询了 ★★★
-            bool needMem = forceAll || (_cfg.IsAnyEnabled("MEM") && !useCounter);
-            
-            // 5. 网络: 保持不变
-            bool needNet = forceAll || _cfg.IsAnyEnabled("NET") || _cfg.IsAnyEnabled("DATA");
-            
-            // 7. 电池: 只有在开启时才更新
-            bool needBat = forceAll || _cfg.IsAnyEnabled("BAT");
-
-            // 6. ★★★ [优化 2] 磁盘: 智能判断 ★★★
-            // 只有当 (没开计数器 OR 指定了特定盘 OR 需要看温度) 时，才需要 LHM 介入
-            bool needDiskTemp = _cfg.IsAnyEnabled("DISK.Temp");
-            bool hasSpecificDisk = !string.IsNullOrEmpty(_cfg.PreferredDisk);
-            bool needDiskSpeed = _cfg.IsAnyEnabled("DISK") && (!useCounter || hasSpecificDisk);
-            bool needDisk = forceAll || needDiskSpeed || needDiskTemp;
-
-            // 判断主板更新需求
-            bool needMobo = forceAll ||
-                _cfg.IsAnyEnabled("MOBO") ||
-                _cfg.IsAnyEnabled("CPU.Fan") ||
-                _cfg.IsAnyEnabled("CPU.Pump") ||
-                _cfg.IsAnyEnabled("CASE.Fan");
-            
-            return (forceAll, needCpu, needGpu, needMem, needNet, needDisk, needBat, needMobo, 0);
+            // 负载和频率优先使用同帧 PDH 结果。无温度读数时由慢速扫描探测恢复。
+            bool needCpu = _cfg.IsAnyEnabled("CPU.Voltage") || _cfg.IsAnyEnabled("CPU.Power") ||
+                (_cfg.IsAnyEnabled("CPU.Load") && (!useCounter || !_perfCounterManager.GetCpuLoad().HasValue)) ||
+                (_cfg.IsAnyEnabled("CPU.Clock") && (!useCounter || !_perfCounterManager.GetCpuFreq().HasValue));
+            return (needCpu, _cfg.IsAnyEnabled("GPU"),
+                (!useCounter || !_perfCounterManager.MemoryReady) && _cfg.IsAnyEnabled("MEM"), _cfg.IsAnyEnabled("NET") || _cfg.IsAnyEnabled("DATA"),
+                needDisk, _cfg.IsAnyEnabled("BAT"), needMobo);
         }
 
         private void ReloadComputerSafe()
@@ -475,11 +499,13 @@ namespace LiteMonitor.src.SystemServices
             {
                 lock (_lock)
                 {
+                    if (_disposed) return;
                     // 1. 清理业务缓存
                     _networkManager.ClearCache();
                     _diskManager.ClearCache();
                     _sensorMap.Clear();
                     _gpuMapRepairAttempted = false;
+                    _cpuTemperatureAvailable = true;
                     
                     _valueProvider.ClearCache();
                     
@@ -490,15 +516,11 @@ namespace LiteMonitor.src.SystemServices
                     UIUtils.ClearStringPool();
 
                     // 3. 关闭旧硬件服务
-                    if (_computer != null)
-                    {
-                        _computer.Accept(new HardwareVisitor(h => { }));
-                        _computer.Close();
-                        // ★★★ 核心修复：手动清空硬件列表 ★★★
-                        // LHM 的 Close() 不会清空列表，必须手动 Clear，否则再次 Open 会追加重复硬件
-                        _computer.Hardware.Clear();
-                    }
-                    
+                    _computer.Close();
+                    _computer.IsControllerEnabled = ShouldEnableController();
+                    _computer.IsPsuEnabled = _cfg.ScanPowerDevices;
+                    _computer.IsPowerMonitorEnabled = _cfg.ScanPowerDevices;
+
                     _computer.Open();
                     WarmUpMotherboardSensors();
                     WarmUpBatterySensors();
@@ -510,37 +532,6 @@ namespace LiteMonitor.src.SystemServices
                     _valueProvider.PreCacheAllSensors(_sensorMap);
                 }
 
-                // 4. 优化 T1：重置后再次修剪内存
-                GC.Collect();
-                SystemOptimizer.TrimWorkingSet();
-            }
-            catch { }
-        }
-
-        private void ReleaseComputerForDriverInstall()
-        {
-            try
-            {
-                lock (_lock)
-                {
-                    _networkManager.ClearCache();
-                    _diskManager.ClearCache();
-                    _sensorMap.Clear();
-                    _gpuMapRepairAttempted = false;
-                    _valueProvider.ClearCache();
-                    HardwareScanner.ClearCache();
-
-                    try
-                    {
-                        _computer.Accept(new HardwareVisitor(h => { }));
-                        _computer.Close();
-                        _computer.Hardware.Clear();
-                    }
-                    catch (Exception ex)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"[DriverInstaller] 释放硬件监控失败: {ex.Message}");
-                    }
-                }
             }
             catch { }
         }
@@ -560,13 +551,6 @@ namespace LiteMonitor.src.SystemServices
         {
             hw.Update();
             foreach (var sub in hw.SubHardware) UpdateWithSubHardware(sub);
-        }
-
-        private static bool IsGpu(IHardware hw)
-        {
-            return hw.HardwareType == HardwareType.GpuNvidia || 
-                   hw.HardwareType == HardwareType.GpuAmd || 
-                   hw.HardwareType == HardwareType.GpuIntel;
         }
 
         private bool ShouldUpdateGpuHardware(IHardware hw)
@@ -636,31 +620,6 @@ namespace LiteMonitor.src.SystemServices
         }
         #endregion
 
-        #region Static UI Helpers (Delegated to HardwareScanner)
-        public static string GenerateSmartName(ISensor sensor, IHardware hardware) => 
-            HardwareScanner.GenerateSmartName(sensor, hardware, Instance!._computer);
-
-        public static List<string> ListAllNetworks() => HardwareScanner.ListAllNetworks(Instance!._computer);
-
-        public static List<string> ListAllDisks() => HardwareScanner.ListAllDisks(Instance!._computer);
-
-        public static List<string> ListAllGpus()
-        {
-            lock (Instance!._lock)
-                return HardwareScanner.ListAllGpus(Instance!._computer);
-        }
-
-        public static List<HardwareScanner.GpuOption> ListAllGpuOptions()
-        {
-            lock (Instance!._lock)
-                return HardwareScanner.ListAllGpuOptions(Instance!._computer);
-        }
-
-        public static List<string> ListAllFans() => HardwareScanner.ListAllFans(Instance!._computer, Instance!._lock);
-
-        public static List<string> ListAllMoboTemps() => HardwareScanner.ListAllMoboTemps(Instance!._computer, Instance!._lock);
-        #endregion
-
         #region Inner Visitors
         // ★★★ 核心修复：禁用所有传感器的历史记录 ★★★
         /// <summary>
@@ -688,20 +647,6 @@ namespace LiteMonitor.src.SystemServices
             public void VisitParameter(IParameter parameter) { }
         }
 
-        // 内部 Visitor 类，用于触发 LHM 清理逻辑
-        private class HardwareVisitor : IVisitor
-        {
-            private readonly Action<IHardware> _action;
-            public HardwareVisitor(Action<IHardware> action) { _action = action; }
-            public void VisitComputer(IComputer computer) => computer.Traverse(this);
-            public void VisitHardware(IHardware hardware)
-            {
-                _action(hardware);
-                foreach (var sub in hardware.SubHardware) sub.Accept(this);
-            }
-            public void VisitSensor(ISensor sensor) { }
-            public void VisitParameter(IParameter parameter) { }
-        }
         #endregion
     }
 }

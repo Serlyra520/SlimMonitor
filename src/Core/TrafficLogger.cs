@@ -5,7 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json; // 如果报错，请引用 System.Text.Json NuGet包，或改用 Newtonsoft
 
-namespace LiteMonitor.src.Core
+namespace SlimMonitor.src.Core
 {
     // === 数据模型 ===
     public class TrafficData
@@ -23,12 +23,13 @@ namespace LiteMonitor.src.Core
     // === 管理器 (静态单例) ===
     public static class TrafficLogger
     {
-        private static readonly string _filePath = Path.Combine(AppContext.BaseDirectory, "TrafficHistory.json");
-        private static readonly string _backupPath = Path.Combine(AppContext.BaseDirectory, "TrafficHistory.json.bak");
-        private static readonly string _tempPath = Path.Combine(AppContext.BaseDirectory, "TrafficHistory.json.tmp");
+        private static readonly string _filePath = Path.Combine(AppPaths.Data, "TrafficHistory.json");
+        private static readonly string _backupPath = Path.Combine(AppPaths.Data, "TrafficHistory.json.bak");
+        private static readonly string _tempPath = Path.Combine(AppPaths.Data, "TrafficHistory.json.tmp");
         private static readonly object _ioLock = new object(); // 文件锁
         private static readonly object _dataLock = new object(); // 数据锁
         // ====== 新增缓存字段 ======
+        private static bool _dirty;
         private static DateTime _cachedDate;
         private static string _cachedDateKey = "";
 
@@ -108,13 +109,16 @@ namespace LiteMonitor.src.Core
             }
         }
 
-        private static string SerializeSnapshot()
+        private static string? SerializeSnapshot()
         {
-            var opt = new JsonSerializerOptions { WriteIndented = true };
+            TrafficData snapshot;
             lock (_dataLock)
             {
-                return JsonSerializer.Serialize(CloneDataUnsafe(), opt);
+                if (!_dirty) return null;
+                _dirty = false;
+                snapshot = CloneDataUnsafe();
             }
+            return JsonSerializer.Serialize(snapshot, new JsonSerializerOptions { WriteIndented = true });
         }
 
         private static DailyRecord GetOrCreateTodayRecordUnsafe(string key)
@@ -138,32 +142,27 @@ namespace LiteMonitor.src.Core
             return _cachedDateKey;
         }
 
-        private static void SaveInternal()
+        public static void Save()
         {
             lock (_ioLock)
             {
                 try
                 {
-                    string json = SerializeSnapshot();
-                    AtomicWrite(json);
+                    if (SerializeSnapshot() is string json) AtomicWrite(json);
                 }
                 catch (Exception ex)
                 {
+                    lock (_dataLock) _dirty = true;
                     Debug.WriteLine($"[TrafficLogger] 保存历史流量失败: {ex.Message}");
                     CleanupTempFile();
                 }
             }
         }
 
-        // 关闭时保存
-        public static void Save()
-        {
-            SaveInternal();
-        }
-
         // 核心：累加数据
         public static void AddTraffic(long upBytes, long downBytes)
         {
+            if (upBytes == 0 && downBytes == 0) return;
             string key = GetTodayKey();
 
             lock (_dataLock)
@@ -171,6 +170,7 @@ namespace LiteMonitor.src.Core
                 var record = GetOrCreateTodayRecordUnsafe(key);
                 record.Upload += upBytes;
                 record.Download += downBytes;
+                _dirty = true;
             }
         }
 
@@ -187,30 +187,6 @@ namespace LiteMonitor.src.Core
                 }
             }
             return (0, 0);
-        }
-
-        // [新增] 删除指定日期的记录
-        public static void RemoveRecord(string dateKey)
-        {
-            bool changed;
-            lock (_dataLock)
-            {
-                Data.History ??= new Dictionary<string, DailyRecord>();
-                changed = Data.History.Remove(dateKey);
-            }
-
-            if (changed) Save(); // 立即保存更改
-        }
-
-        // [新增] 清空所有历史
-        public static void ClearHistory()
-        {
-            lock (_dataLock)
-            {
-                Data.History ??= new Dictionary<string, DailyRecord>();
-                Data.History.Clear();
-            }
-            Save();
         }
     }
 }

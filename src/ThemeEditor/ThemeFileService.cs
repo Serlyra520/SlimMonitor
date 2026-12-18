@@ -2,9 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
-using LiteMonitor.src.Core;
+using SlimMonitor.src.Core;
 
-namespace LiteMonitor.ThemeEditor
+namespace SlimMonitor.ThemeEditor
 {
     /// <summary>
     /// 管理主题文件：加载、保存、新建、复制、重命名、删除
@@ -19,43 +19,12 @@ namespace LiteMonitor.ThemeEditor
         /// <summary>
         /// 列出所有主题文件
         /// </summary>
-        public static List<string> ListThemes()
+        public static List<string> ListThemes() => ThemeManager.GetAvailableThemes().ToList();
+
+        public static Theme LoadTheme(string name, bool automatic = false)
         {
-            if (!Directory.Exists(Dir))
-                Directory.CreateDirectory(Dir);
-
-            var list = new List<string>();
-
-            foreach (var f in Directory.GetFiles(Dir, "*.json"))
-                list.Add(Path.GetFileNameWithoutExtension(f));
-
-            list.Sort();
-            return list;
-        }
-
-        /// <summary>
-        /// 加载主题 JSON → Theme 对象
-        /// </summary>
-        public static Theme LoadTheme(string name)
-        {
-            string path = Path.Combine(Dir, name + ".json");
-
-            if (!File.Exists(path))
-                throw new FileNotFoundException($"Theme not found: {path}");
-
-            string json = File.ReadAllText(path);
-
-            var theme = JsonSerializer.Deserialize<Theme>(json, new JsonSerializerOptions
-            {
-                PropertyNameCaseInsensitive = true,
-                AllowTrailingCommas = true,
-            });
-
-            if (theme == null)
-                throw new Exception($"Failed to parse theme JSON: {name}");
-
+            var theme = ThemeManager.Read(name, automatic);
             theme.BuildFonts();
-
             return theme;
         }
 
@@ -83,30 +52,9 @@ namespace LiteMonitor.ThemeEditor
             if (File.Exists(path))
                 throw new Exception("Theme already exists: " + name);
 
-            // 默认复制当前主题模板
-            string template = Path.Combine(Dir, "DarkFlat_Classic.json");
-
-            if (File.Exists(template))
-                File.Copy(template, path);
-            else
-                File.WriteAllText(path, "{}");
-        }
-
-        /// <summary>
-        /// 复制主题
-        /// </summary>
-        public static void DuplicateTheme(string src, string dst)
-        {
-            string srcPath = Path.Combine(Dir, src + ".json");
-            string dstPath = Path.Combine(Dir, dst + ".json");
-
-            if (!File.Exists(srcPath))
-                throw new FileNotFoundException("Source theme missing: " + src);
-
-            if (File.Exists(dstPath))
-                throw new Exception("Target theme already exists: " + dst);
-
-            File.Copy(srcPath, dstPath);
+            var theme = ThemeManager.ReadPreset(ThemeManager.DefaultName);
+            theme.Name = name;
+            SaveTheme(name, theme);
         }
 
         /// <summary>
@@ -144,8 +92,8 @@ namespace LiteMonitor.ThemeEditor
             string tmp = path + ".tmp";
 
             File.WriteAllText(tmp, content);
-            if (File.Exists(path)) File.Delete(path);
-            File.Move(tmp, path);
+
+            File.Move(tmp, path, true);
 
             if (File.Exists(tmp)) File.Delete(tmp);
         }

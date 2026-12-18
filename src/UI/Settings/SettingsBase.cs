@@ -2,10 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
-using LiteMonitor.src.Core;
-using LiteMonitor.src.UI.Controls;
+using SlimMonitor.src.Core;
+using SlimMonitor.src.UI.Controls;
 
-namespace LiteMonitor.src.UI.SettingsPage
+namespace SlimMonitor.src.UI.SettingsPage
 {
     public interface ISettingsPage
     {
@@ -15,9 +15,9 @@ namespace LiteMonitor.src.UI.SettingsPage
 
     public class SettingsPageBase : UserControl, ISettingsPage
     {
-        protected Settings Config;
-        protected MainForm MainForm;
-        protected UIController UI;
+        protected Settings Config = null!;
+        protected MainForm MainForm = null!;
+        protected UIController UI = null!;
         
         // ★★★ Refresh Mechanism for Deferred Load ★★★
         protected List<Action> _refreshActions = new List<Action>();
@@ -36,16 +36,6 @@ namespace LiteMonitor.src.UI.SettingsPage
             Config = cfg;
             MainForm = form;
             UI = ui;
-
-            // ★★★ Fix: Ensure UI controls reflect the Config values immediately ★★★
-            // This prevents controls from defaulting to false/0 and overwriting the config on Save()
-            if (Config != null)
-            {
-                foreach (var action in _refreshActions)
-                {
-                    action.Invoke();
-                }
-            }
         }
 
         public void RegisterRefresh(Action action)
@@ -55,53 +45,91 @@ namespace LiteMonitor.src.UI.SettingsPage
 
         public virtual void OnShow()
         {
-            // Base implementation can be empty or used for common logic
-            
-            // Execute refresh actions to ensure UI reflects the latest Config
-            if (Config != null)
-            {
-                foreach (var action in _refreshActions)
+            foreach (var refresh in _refreshActions) refresh();
+        }
+
+        protected void AddDoubleClick(LiteSettingsGroup group, bool taskbar)
+        {
+            string[] actions =
+            [
+                LanguageManager.T(taskbar ? "Menu.ActionToggleVisible" : "Menu.ActionSwitchLayout"),
+                LanguageManager.T("Menu.ActionTaskMgr"), LanguageManager.T("Menu.ActionSettings"),
+                LanguageManager.T("Menu.ActionTrafficHistory")
+            ];
+            group.AddComboIndex(this, "Menu.DoubleClickAction", actions,
+                () => taskbar ? Config.TaskbarDoubleClickAction : Config.MainFormDoubleClickAction,
+                idx =>
                 {
-                    action.Invoke();
-                }
-            }
+                    if (taskbar) Config.TaskbarDoubleClickAction = idx;
+                    else Config.MainFormDoubleClickAction = idx;
+                });
         }
 
         public virtual void Save()
         {
             // Immediate binding means we don't need to do anything here.
             // But we keep the method because ISettingsPage requires it.
-            // Subclasses (like PluginPage) can override it for post-save logic.
         }
 
-        protected void ClearAndDispose(Control.ControlCollection controls)
-        {
-            // Clear pending actions whenever we destroy the UI controls
-            _refreshActions.Clear();
+    }
 
-            while (controls.Count > 0)
-            {
-                var c = controls[0];
-                controls.RemoveAt(0);
-                c.Dispose();
-            }
+    public abstract class GroupedSettingsPage : SettingsPageBase
+    {
+        private readonly BufferedPanel _container = new()
+        {
+            Dock = DockStyle.Fill, AutoScroll = true, Padding = UIUtils.S(new Padding(22, 0, 22, 0))
+        };
+
+        protected GroupedSettingsPage()
+        {
+            BackColor = UIColors.MainBg;
+            Controls.Add(_container);
         }
 
-        protected void EnsureSafeVisibility(LiteCheck chkHideMain, LiteCheck chkHideTray, LiteCheck chkShowTaskbar)
-        {
-            bool hideMain = chkHideMain != null ? chkHideMain.Checked : Config.HideMainForm;
-            bool hideTray = chkHideTray != null ? chkHideTray.Checked : Config.HideTrayIcon;
-            bool showBar  = chkShowTaskbar != null ? chkShowTaskbar.Checked : Config.ShowTaskbar;
+        protected abstract void BuildGroups();
 
-            if (hideMain && hideTray && !showBar)
+        public override void OnShow()
+        {
+            if (_container.Controls.Count > 0)
             {
-                MessageBox.Show("为了防止程序无法唤出，不能同时隐藏 [主界面]、[托盘图标] 和 [任务栏]。", 
-                                "安全警告", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                
-                if (chkHideMain != null) chkHideMain.Checked = false;
-                if (chkHideTray != null) chkHideTray.Checked = false;
-                if (chkShowTaskbar != null) chkShowTaskbar.Checked = true;
+                base.OnShow();
+                return;
             }
+            _container.SuspendLayout();
+            try { BuildGroups(); }
+            finally { _container.ResumeLayout(true); }
+        }
+
+        protected void AddCollapsedGroup(string titleKey, Action<LiteSettingsGroup> populate, Action? refresh = null)
+        {
+            var group = new LiteSettingsGroup(LanguageManager.T(titleKey));
+            bool built = false;
+            group.CollapseInitially(() =>
+            {
+                if (!built)
+                {
+                    group.SuspendLayout();
+                    try { populate(group); }
+                    finally { group.ResumeLayout(true); }
+                    built = true;
+                }
+                refresh?.Invoke();
+            });
+            AddGroupToPage(group);
+        }
+
+        protected Panel AddGroupToPage(LiteSettingsGroup group)
+        {
+            var host = new Panel
+            {
+                Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Padding = new Padding(0, 0, 0, UIUtils.S(14))
+            };
+            group.FinishLayout();
+            host.Controls.Add(group);
+            _container.Controls.Add(host);
+            host.BringToFront();
+            return host;
         }
     }
 }

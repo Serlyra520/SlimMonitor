@@ -3,10 +3,10 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using LibreHardwareMonitor.Hardware;
-using LiteMonitor.src.Core;
+using SlimMonitor.src.Core;
 using Debug = System.Diagnostics.Debug;
 
-namespace LiteMonitor.src.SystemServices
+namespace SlimMonitor.src.SystemServices
 {
     public class HardwareValueProvider : IDisposable
     {
@@ -22,9 +22,11 @@ namespace LiteMonitor.src.SystemServices
         // 子服务与处理器
         private readonly PerformanceCounterManager _perfManager;
         private readonly ComponentProcessor _componentProcessor;
+        private readonly NvidiaMetrics _nvidia = new();
 
         // Tick 级智能缓存 (防止同帧重复计算)
         private readonly Dictionary<string, float> _tickCache = new();
+        internal readonly Dictionary<string, float> FreshReadings = new();
 
         // 对象级缓存：(Sensor对象)
         private Dictionary<string, ISensor> _manualSensorCache = new();
@@ -54,7 +56,7 @@ namespace LiteMonitor.src.SystemServices
             _lastValidMap = lastValid;
 
             // 初始化子服务
-            _componentProcessor = new ComponentProcessor(c, s, map);
+            _componentProcessor = new ComponentProcessor(c, map);
         }
 
         // ★★★ [新增] 清空缓存并重新预热（当硬件重载或配置变更时调用） ★★★
@@ -178,6 +180,7 @@ namespace LiteMonitor.src.SystemServices
         {
             lock (_lock)
             {
+                _nvidia.Dispose();
                 _manualSensorCache.Clear();
                 _tickCache.Clear();
                 _componentProcessor.ClearCache();
@@ -258,7 +261,7 @@ namespace LiteMonitor.src.SystemServices
 
         public float? GetValue(string key)
         {
-            // ★★★ [优化] 使用 TryEnter 避免 UI 线程因后台重载而卡死 ★★★
+            // ★★★ [优化] 使用 TryEnter 限制重载期间的等待时间 ★★★
             // 如果 10ms 内拿不到锁（说明正在重载硬件），直接返回 null
             bool lockTaken = false;
             try
@@ -267,7 +270,7 @@ namespace LiteMonitor.src.SystemServices
                 if (!lockTaken) 
                 {
                     // ★★★ [Fix] 如果无法获取锁（硬件正在重载），优先返回上一帧的有效值，防止 UI 闪烁 ★★★
-                    // 因为 _lastValidMap 仅在 GetValue 内部（即 UI 线程）写入，
+                    // 因为 _lastValidMap 仅在 GetValue 内部（采样线程）写入，
                     // 而后台线程（UpdateAll/Reload）只读不写或完全不访问它，
                     // 所以此时读取是安全的（虽然没有锁，但没有并发写入）。
                     if (_lastValidMap.TryGetValue(key, out float lastVal)) return lastVal;
@@ -319,12 +322,8 @@ namespace LiteMonitor.src.SystemServices
 
                     // 2. CPU.Temp
                     case "CPU.Temp":
+                        skipGenericFallback = true;
                         result = _componentProcessor.GetCpuTemp();
-                        if (result == null && _manualSensorCache.TryGetValue("CPU.Temp", out var fallbackT))
-                        {
-                            result = fallbackT.Value;
-                        }
-                        if (result == null) result = 0f;
                         break;
 
                     // 4. 每日流量
@@ -410,17 +409,7 @@ namespace LiteMonitor.src.SystemServices
                     case "CPU.Pump":
                     case "CASE.Fan":
                     case "GPU.Fan":
-                        if (_manualSensorCache.TryGetValue(key, out var sFan))
-                        {
-                            result = sFan.Value;
-                        }
-                        else 
-                        {
-                            if (_manualSensorCache.TryGetValue(key, out var autoS) && autoS.Value.HasValue)
-                                result = autoS.Value.Value;
-                        }
-                        if (result.HasValue && result.Value < 10000f) 
-                            _cfg.UpdateMaxRecord(key, result.Value);
+                        if (_manualSensorCache.TryGetValue(key, out var fan)) result = fan.Value;
                         break;
 
                     // 主板温度
@@ -509,13 +498,14 @@ namespace LiteMonitor.src.SystemServices
                     }
                     else if (_lastValidMap.TryGetValue(key, out var last))
                     {
-                        result = last;
+                        return last; // 回退值只供显示，不参与校准。
                     }
                 }
 
                 // ★★★ [新增 4] 写入缓存并返回 ★★★
                 if (result.HasValue)
                 {
+                    if (HardwareCalibration.Supports(key)) FreshReadings[key] = result.Value;
                     _tickCache[key] = result.Value;
                     return result.Value;
                 }
@@ -566,8 +556,13 @@ namespace LiteMonitor.src.SystemServices
                 : null;
         }
 
-        public void Dispose()
+        internal bool TryReadNvidia()
         {
+            if (!_nvidia.TryRead(_computer, _tickCache)) return false;
+            if (_cfg.IsAnyEnabled("GPU.Power")) FreshReadings["GPU.Power"] = _tickCache["GPU.Power"];
+            return true;
         }
+
+        public void Dispose() => _nvidia.Dispose();
     }
 }

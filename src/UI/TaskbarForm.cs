@@ -1,12 +1,12 @@
-using LiteMonitor.src.Core;
-using LiteMonitor.src.UI.Helpers;
+using SlimMonitor.src.Core;
+using SlimMonitor.src.UI.Helpers;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
-using static LiteMonitor.src.UI.Helpers.NativeMethods;
+using static SlimMonitor.src.UI.Helpers.NativeMethods;
 
-namespace LiteMonitor
+namespace SlimMonitor
 {
     public class TaskbarForm : Form
     {
@@ -19,11 +19,12 @@ namespace LiteMonitor
         private readonly TaskbarWinHelper _winHelper;
         private readonly TaskbarBizHelper _bizHelper;
         
-        private HorizontalLayout _layout;
+        private HorizontalLayout _layout = null!;
         private List<Column>? _cols;
         private ContextMenuStrip? _currentMenu;
+        private long _nextThemeCheck;
         private DateTime _lastFindHandleTime = DateTime.MinValue;
-        private string _lastLayoutSignature = "";
+        private Size _layoutSize;
         private readonly TaskbarTooltipHelper _tooltipHelper;
         
         // 公开属性
@@ -35,7 +36,6 @@ namespace LiteMonitor
         private const int WM_RBUTTONDOWN = 0x0204;
         private const int WM_RBUTTONUP = 0x0205;
         private const int WM_LBUTTONDBLCLK = 0x0203;
-        private bool _isWin11;
 
         public TaskbarForm(Settings cfg, UIController ui, MainForm mainForm)
         {
@@ -44,7 +44,6 @@ namespace LiteMonitor
             _mainForm = mainForm;
             TargetDevice = _cfg.TaskbarMonitorDevice;
 
-            _isWin11 = Environment.OSVersion.Version >= new Version(10, 0, 22000);
 
             // 初始化组件
             _winHelper = new TaskbarWinHelper(this);
@@ -59,40 +58,35 @@ namespace LiteMonitor
 
             ReloadLayout();
 
-            _bizHelper.CheckTheme(true);
             _bizHelper.FindHandles();
             
             _bizHelper.AttachToTaskbar();
             _winHelper.ApplyLayeredStyle(_bizHelper.TransparentKey, _cfg.TaskbarClickThrough);
 
-            _timer.Interval = Math.Max(_cfg.RefreshMs, 60);
+            _ui.TaskbarUpdated += UpdateReadings;
             _timer.Tick += (_, __) => Tick();
             _timer.Start();
 
             // 鼠标悬浮提示初始化
-            _tooltipHelper = new TaskbarTooltipHelper(this, _cfg, _ui);
+            _tooltipHelper = new TaskbarTooltipHelper(this, _cfg, _ui, _bizHelper);
+            Shown += (_, _) => Tick();
 
             Tick();
         }
 
         public void ReloadLayout()
         {
+            _timer.Interval = 1000;
+            _cols = _ui.GetTaskbarColumns();
             _layout = new HorizontalLayout(ThemeManager.Current, 300, LayoutMode.Taskbar, _cfg);
-            _lastLayoutSignature = ""; // 重置签名，强制重算
-            _winHelper.ApplyLayeredStyle(_bizHelper.TransparentKey, _cfg.TaskbarClickThrough);
-            _bizHelper.CheckTheme(true);
+            _layoutSize = Size.Empty;
+            _nextThemeCheck = 0;
+            if (!Visible) _bizHelper.CheckTheme(true);
 
             // 更新悬浮窗模式 (支持热切换)
             _tooltipHelper?.ReloadMode();
 
-            // 注意：这里仍然可能因为 _cols 为空而暂时不 Build，
-            // 但随后的 Tick 会在获取到新数据后自动 Build
-            if (_cols != null && _cols.Count > 0)
-            {
-                _layout.Build(_cols, _bizHelper.Height);
-                Width = _layout.PanelWidth;
-                _bizHelper.UpdatePlacement(Width);
-            }
+            if (_bizHelper.IsTaskbarValid()) Tick();
             Invalidate();
         }
 
@@ -100,6 +94,7 @@ namespace LiteMonitor
         {
             if (disposing)
             {
+                _ui.TaskbarUpdated -= UpdateReadings;
                 _winHelper?.RestoreTaskbar();
                 _timer.Stop();
                 _timer.Dispose();
@@ -139,25 +134,13 @@ namespace LiteMonitor
 
         private void ShowContextMenu()
         {
-            if (_currentMenu != null)
-            {
-                _currentMenu.Dispose();
-                _currentMenu = null;
-            }
+            if (IsDisposed || IsMenuOpen) return;
+            _currentMenu?.Dispose();
 
             _currentMenu = MenuManager.Build(_mainForm, _cfg, _ui, "Taskbar");
             
             TaskbarWinHelper.ActivateWindow(this.Handle);
             _currentMenu.Show(Cursor.Position);
-        }
-
-        protected override void OnMouseUp(MouseEventArgs e)
-        {
-            base.OnMouseUp(e);
-            if (e.Button == MouseButtons.Right)
-            {
-                ShowContextMenu();
-            }
         }
 
         protected override void OnMouseDoubleClick(MouseEventArgs e)
@@ -176,75 +159,72 @@ namespace LiteMonitor
             bool isHandleInvalid = !_bizHelper.IsTaskbarValid();
             
             // 如果处于重试期，或者句柄无效且距离上次查找超过2秒(防止无Explorer时高频空转)
-            if (isHandleInvalid && (DateTime.Now - _lastFindHandleTime).TotalSeconds > 2)
+            if (isHandleInvalid && (DateTime.Now - _lastFindHandleTime).TotalSeconds >= 2)
             {
                 _bizHelper.FindHandles();
                 _lastFindHandleTime = DateTime.Now;
             }
 
-            if (Math.Abs(Environment.TickCount) % 5000 < _cfg.RefreshMs) _bizHelper.CheckTheme();
-
-            // [Fix Part 1] 防空数据保护
-            // 使用临时变量接收，先判断数据有效性，再赋值给成员变量 _cols
-            // 防止在 UI 重建期间(RebuildLayout)获取到空列表导致任务栏闪烁或清空
-            var nextCols = _ui.GetTaskbarColumns();
-            if (nextCols == null || nextCols.Count == 0) return;
-            
-            _cols = nextCols; // 确认有效后再更新引用
-
-            _bizHelper.UpdateTaskbarRect(); 
-            
-            // [Fix Part 2] 布局变更检测
-            if (_bizHelper.IsVertical())
+            if (!_bizHelper.IsTaskbarValid()) return;
+            _bizHelper.UpdateTaskbarRect();
+            if (_cols == null || _cols.Count == 0) return;
+            bool resized = _layoutSize != _bizHelper.Rect.Size;
+            if (resized) BuildLayout();
+            _bizHelper.UpdatePlacement(Width);
+            if (Visible && !IsMenuOpen && (resized || Environment.TickCount64 >= _nextThemeCheck))
             {
-                // 垂直模式逻辑简单且无测量开销，直接重算即可
-                _bizHelper.BuildVerticalLayout(_cols);
-                _lastLayoutSignature = "vertical";
+                bool force = resized || _nextThemeCheck == 0;
+                _nextThemeCheck = Environment.TickCount64 + 5000;
+                _bizHelper.CheckTheme(force);
             }
+        }
+
+        private void BuildLayout()
+        {
+            if (_cols == null || _cols.Count == 0) return;
+            _layoutSize = _bizHelper.Rect.Size;
+            bool vertical = _bizHelper.IsVertical();
+            float factor = _cfg.SmartStyle
+                ? AdaptiveAppearance.TextFactor(Screen.FromRectangle(_bizHelper.Rect).WorkingArea, DeviceDpi / 96f) : 1;
+            int rowHeight = vertical ? int.MaxValue : _cfg.TaskbarSingleLine
+                ? _bizHelper.Height : _bizHelper.Height / 2 - Math.Max(0, _cfg.GetStyle().VOff);
+            var font = TaskbarRenderer.ReloadStyle(_cfg, factor, rowHeight);
+            if (vertical) _bizHelper.BuildVerticalLayout(_cols, font);
             else
             {
-                // [优化] 智能判断更新条件
-                // 1. 必须检查：如果列表是新生成的（坐标还没算过，Bounds为空），必须重算！
-                // 这解决了“主界面显隐导致任务栏消失”的问题
-                bool isUninitialized = (_cols.Count > 0 && _cols[0].Bounds.IsEmpty);
-
-                // 2. 常规检查：如果内容长度/结构变了（签名变了），也要重算
-                string currentSig = _layout.GetLayoutSignature(_cols) + "_" + _bizHelper.Height;
-                bool isContentChanged = (currentSig != _lastLayoutSignature);
-
-                if (isUninitialized || isContentChanged)
-                {
-                    _layout.Build(_cols, _bizHelper.Height);
-                    Width = _layout.PanelWidth;
-                    Height = _bizHelper.Height;
-                    
-                    _lastLayoutSignature = currentSig;
-                }
+                _layout.Build(_cols, _bizHelper.Height, font);
+                Size = new Size(_layout.PanelWidth, _bizHelper.Height);
             }
-            
-            _bizHelper.UpdatePlacement(Width);
-            
-            _tooltipHelper.UpdateContent();
-
             Invalidate();
+        }
+
+        private void UpdateReadings(bool changed)
+        {
+            var next = _ui.GetTaskbarColumns();
+            if (next != _cols || (next.Count > 0 && !_bizHelper.IsVertical() && _layout.NeedsLayout()))
+            {
+                _cols = next;
+                BuildLayout();
+                _bizHelper.UpdatePlacement(Width);
+                changed = next.Count == 0;
+            }
+            _tooltipHelper.UpdateContent();
+            if (changed) Invalidate();
         }
 
         protected override void OnPaintBackground(PaintEventArgs e)
         {
-            e.Graphics.Clear(_bizHelper.TransparentKey);
+            e.Graphics.Clear(_bizHelper.Background);
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            // ★ 调试验证用：如果消失时出现了一个红块，说明 OnPaint 被调用但 _cols 为空
-            // e.Graphics.FillRectangle(Brushes.Red, 0, 0, 20, 20); 
-
             if (_cols == null) return;
             var g = e.Graphics;
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
             g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-            TaskbarRenderer.Render(g, _cols, _bizHelper.LastIsLightTheme);
+            TaskbarRenderer.Render(g, _cols, _bizHelper.LastIsLightTheme, _cfg.SmartStyle ? _bizHelper.TooltipTheme : null);
         }
 
         protected override CreateParams CreateParams

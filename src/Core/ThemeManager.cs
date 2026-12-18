@@ -6,7 +6,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace LiteMonitor.src.Core
+namespace SlimMonitor.src.Core
 {
     /// <summary>
     /// 布局配置：仅保留当前代码实际用到的字段
@@ -23,6 +23,9 @@ namespace LiteMonitor.src.Core
     /// </summary>
     public class LayoutConfig
     {
+        public LayoutConfig Copy() => (LayoutConfig)MemberwiseClone();
+        public bool ShowTitle { get; set; } = true;
+        public bool ShowGroups { get; set; } = true;
         public int Width { get; set; } = 240;//不会被实际使用，运行时由 Settings.PanelWidth 覆盖
         public float LayoutScale { get; set; } = 1.0f;//不会被实际使用，运行时由 Settings.PanelWidth 覆盖
         public int RowHeight { get; set; } = 40;
@@ -144,6 +147,14 @@ namespace LiteMonitor.src.Core
         public ThresholdConfig Thresholds { get; set; } = new();
         public ColorConfig Color { get; set; } = new();
 
+        internal Theme WithColors(string name, ColorConfig colors)
+        {
+            var view = (Theme)MemberwiseClone();
+            view.Name = name;
+            view.Color = colors;
+            return view;
+        }
+
         // 运行期字体（Json 忽略）
         [JsonIgnore] public Font FontTitle = SystemFonts.CaptionFont;
         [JsonIgnore] public Font FontGroup = SystemFonts.CaptionFont;
@@ -173,14 +184,14 @@ namespace LiteMonitor.src.Core
                 FontTitle = FontGroup = FontItem = FontValue = SystemFonts.CaptionFont;
             }
         }
-        public void Scale(float dpiScale, float userScale)
+        public void Scale(float dpiScale, float userScale, float? textScale = null)
         {
             Layout.LayoutScale = dpiScale * userScale;
             Layout.Scale(Layout.LayoutScale);
 
             var style = Font.Bold ? FontStyle.Bold : FontStyle.Regular;
             var valueFamily = string.IsNullOrWhiteSpace(Font.ValueFamily) ? Font.Family : Font.ValueFamily;
-            float f = userScale <= 0 ? 1.0f : userScale;
+            float f = textScale ?? (userScale <= 0 ? 1.0f : userScale);
 
             // ★★★ 关键：先销毁旧的缩放字体，防止句柄泄露 ★★★
             DisposeFonts(); 
@@ -216,85 +227,100 @@ namespace LiteMonitor.src.Core
         private static readonly Dictionary<string, Color> _colorCache = new(32);
         private static readonly object _lock = new object(); 
 
-        public static string ThemeDir
+        public static string ThemeDir => AppPaths.Themes;
+
+        public const string DefaultName = "青瓷";
+        internal static readonly string[] Presets = [DefaultName, "晴空", "杏仁", "紫藤", "松墨", "深海", "琥珀", "星云"];
+        internal static bool IsPreset(string name) => Presets.Contains(name, StringComparer.OrdinalIgnoreCase);
+        private static readonly JsonSerializerOptions Options = new() { PropertyNameCaseInsensitive = true, AllowTrailingCommas = true };
+
+        // 安装版曾将预设复制到个人目录。只过滤内容与旧版完全一致的文件，保留同名编辑版。
+        private static readonly Dictionary<string, string> Retired = new(StringComparer.OrdinalIgnoreCase)
         {
-            get
-            {
-                var dir = Path.Combine(AppContext.BaseDirectory, "resources/themes");
-                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                return dir;
-            }
+            ["AuroraDream_Purple"] = "0749902353C0183B08B67E53B19101BC6DD28352E1005F05BE16FA15A87A2546",
+            ["CyberBlue_Neon"] = "9583E5F4FADE812A75BA75A190A1C088F0EF65515C1BC22FC70663545DC1E188",
+            ["DarkFlat_Classic"] = "129907AD899C5285B74FCCD07A5D0DA859DC7D33F72E9E0558DEF4DEC21C20B9",
+            ["DarkNeo_Modern"] = "873737780C716B0F1123D365969144C99E8C0FD16A7EF16E8B3B617C8B228984",
+            ["DeepOcean_Blue"] = "0976D236347BEC7BF9F1C21F621A21B993825D6BE8E8B31D64CB03B681384B3D",
+            ["Dracula_Vampire"] = "4891114ACE62B8AF0A87C8B32B790AB55B898793FB5DA3E4F4A392C7BD014E6D",
+            ["LightPure_Elegant"] = "B6998D0729C766411825B9964FBD42D6362BD3C1871F7CDFE19EBDB5516950CD",
+            ["MatrixGreen_Terminal"] = "BA9F2E01FE140D25388F6648FC43687BFDF930469869D69C544C1D63F791C9FE",
+            ["Mist"] = "2E6C1BE64286E87DB2453539B1119952A6D8402B3DA88669CDC2249286C0C82D",
+            ["Monokai_Pro"] = "CB33A943ABF45F75E8322EB7A3C0BB5738E24AD36F0FE7CFCF2F3B3997E5C69E",
+            ["Slate"] = "A2FD4984D862C9462295790ADF9573AD0C2118EE6275C06D363F564E8E3D6E7C",
+            ["SolarAmber_Warm"] = "4E8A07CDA92FB9F39C7967765C3FF21455AE1B6ECA50BFE56473E18150844C14",
+        };
+
+        private static bool IsRetired(string name, string path)
+        {
+            if (!Retired.TryGetValue(name, out var checksum)) return false;
+            var content = File.ReadAllText(path).ReplaceLineEndings("\n");
+            return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(content))) == checksum;
         }
 
-        /// <summary>
-        /// 列出可用主题文件名（不含扩展名）
-        /// </summary>
         public static IEnumerable<string> GetAvailableThemes()
         {
-            try
+            var custom = new List<string>();
+            foreach (var path in Directory.EnumerateFiles(ThemeDir, "*.json"))
             {
-                return Directory.EnumerateFiles(ThemeDir, "*.json")
-                                .Select(Path.GetFileNameWithoutExtension)
-                                .OrderBy(n => n)
-                                .ToArray();
+                var name = Path.GetFileNameWithoutExtension(path);
+                if (IsPreset(name)) continue;
+                try { if (!IsRetired(name, path)) custom.Add(name); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
-            catch
-            {
-                return Array.Empty<string>();
-            }
+            return Presets.Concat(custom.Order(StringComparer.CurrentCultureIgnoreCase));
         }
 
-        /// <summary>
-        /// 加载指定主题：读取 JSON → 反序列化 → 构建字体 → 设置 Current。
-        /// </summary>
-        public static Theme Load(string name)
+        public static string ResolveName(string name)
         {
-            try
-            {
-                var path = Path.Combine(ThemeDir, $"{name}.json");
-                if (!File.Exists(path))
-                    throw new FileNotFoundException("Theme json not found", path);
-
-                var json = File.ReadAllText(path);
-                var theme = JsonSerializer.Deserialize<Theme>(json, new JsonSerializerOptions
-                {
-                    PropertyNameCaseInsensitive = true,
-                    IgnoreReadOnlyProperties = true,
-                    AllowTrailingCommas = true
-                });
-
-                if (theme == null)
-                    throw new Exception("Theme parse failed.");
-                
-                if (theme.Font != null)
-                {
-                    theme.Font.Family = UIUtils.Intern(theme.Font.Family);
-                    if (!string.IsNullOrEmpty(theme.Font.ValueFamily))
-                    {
-                        theme.Font.ValueFamily = UIUtils.Intern(theme.Font.ValueFamily);
-                    }
-                }
-                // 构建运行期字体
-                theme.BuildFonts();
-
-                Current = theme;
-                Console.WriteLine($"[ThemeManager] Loaded theme: {theme.Name} (v{theme.Version})");
-
-                return theme;
-            }
-            catch (Exception ex)
-            {
-                // 兜底主题，保证程序可继续运行
-                Console.WriteLine($"[ThemeManager] Load error: {ex.Message}");
-                var fallback = new Theme();
-                fallback.BuildFonts();
-                Current = fallback;
-                return fallback;
-            }
+            if (string.IsNullOrWhiteSpace(name) || Path.GetFileName(name) != name) return DefaultName;
+            if (IsPreset(name)) return name;
+            var path = Path.Combine(ThemeDir, name + ".json");
+            try { return File.Exists(path) && !IsRetired(name, path) ? name : DefaultName; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return DefaultName; }
         }
-        
-        // ★★★ 修改：删除私有 Intern 方法 ★★★
-        // private static string Intern(string str) ... (删除)
+
+        // 编辑器创建新主题时读取内嵌原件。
+        internal static Theme ReadPreset(string name)
+        {
+            using var stream = typeof(ThemeManager).Assembly.GetManifestResourceStream($"Themes.{name}.json")
+                ?? throw new FileNotFoundException(name);
+            return JsonSerializer.Deserialize<Theme>(stream, Options) ?? throw new JsonException(name);
+        }
+
+        internal static Theme Read(string name, bool automatic = false)
+        {
+            if (automatic)
+            {
+                return new Theme
+                {
+                    Name = LanguageManager.T("Menu.Auto"),
+                    Layout = new LayoutConfig { ShowTitle = false, Padding = 13, GroupRadius = 9,
+                        GroupPadding = 6, GroupSpacing = 29, GroupTitleOffset = 5, ItemGap = 2 },
+                    Font = new FontConfig { Item = 9, Group = 10, Value = 11, Title = 11,
+                        ValueFamily = "Segoe UI Semibold", Bold = false },
+                    Color = SmartColors.Create(true, 195, 10)
+                };
+            }
+            string path = Path.Combine(ThemeDir, name + ".json");
+            if (IsPreset(name) && !File.Exists(path)) return ReadPreset(name);
+            var theme = JsonSerializer.Deserialize<Theme>(File.ReadAllText(path), Options);
+            if (theme?.Layout == null || theme.Color == null || theme.Font == null) throw new JsonException(name);
+            return theme;
+        }
+
+        public static Theme Load(string name, bool automatic = false)
+        {
+            Theme theme;
+            try { theme = Read(automatic ? DefaultName : ResolveName(name), automatic); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                theme = ReadPreset(DefaultName);
+            }
+            theme.BuildFonts();
+            Current = theme;
+            return theme;
+        }
 
         public static Color ParseColor(string colorStr)
         {
@@ -351,13 +377,8 @@ namespace LiteMonitor.src.Core
 
         public static void ClearCaches()
         {
-            lock (_lock) // 🔒 加锁
-            {
-                _colorCache.Clear();
-                // _stringPool.Clear(); (删除，这里不需要清理全局字符串，因为主题切换不影响硬件Key)
-            }
-            // ★★★ 新增：清理 UIUtils 的画刷缓存 (配合主题切换) ★★★
-            UIUtils.ClearBrushCache(); 
+            lock (_lock) _colorCache.Clear();
+            UIUtils.ClearBrushCache();
         }
     }
 }

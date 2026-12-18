@@ -2,10 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
-using LiteMonitor.src.Core;
-using static LiteMonitor.src.UI.Helpers.TaskbarWinHelper;
+using SlimMonitor.src.Core;
+using static SlimMonitor.src.UI.Helpers.TaskbarWinHelper;
 
-namespace LiteMonitor.src.UI.Helpers
+namespace SlimMonitor.src.UI.Helpers
 {
     /// <summary>
     /// 任务栏业务助手 (Business Helper)
@@ -25,6 +25,22 @@ namespace LiteMonitor.src.UI.Helpers
         
         // 样式相关
         private bool _lastIsLightTheme = false;
+        private int _themeVersion;
+        private AdaptiveAppearance.Style? _style;
+        private Theme? _tooltipTheme;
+        internal double TooltipOpacity => _cfg.SmartStyle ? _style?.Opacity ?? .95 : _cfg.Opacity;
+        internal Theme TooltipTheme
+        {
+            get
+            {
+                var theme = ThemeManager.Current;
+                if (!_cfg.SmartStyle) return theme;
+                if (_tooltipTheme?.Layout != theme.Layout)
+                    _tooltipTheme = AdaptiveAppearance.Palette(theme, _style ?? AdaptiveAppearance.Select(_lastIsLightTheme ? 1 : 0, 0));
+                return _tooltipTheme;
+            }
+        }
+        internal Color Background => _style is { Backdrop: true } ? ThemeManager.ParseColor(TooltipTheme.Color.Background) : _transparentKey;
         private Color _transparentKey = Color.Black;
 
         public int Height => _taskbarHeight;
@@ -44,13 +60,29 @@ namespace LiteMonitor.src.UI.Helpers
         // =================================================================
         // 样式与主题
         // =================================================================
-        public void CheckTheme(bool force = false)
+        public async void CheckTheme(bool force = false)
         {
-            bool isLight = _winHelper.IsSystemLightTheme();
-            if (!force && isLight == _lastIsLightTheme) return;
-            _lastIsLightTheme = isLight;
+            int version = ++_themeVersion;
+            AdaptiveAppearance.Style? style = null;
+            if (_cfg.SmartStyle && _form.Visible && _form.IsHandleCreated)
+            {
+                var bounds = _form.RectangleToScreen(_form.ClientRectangle);
+                var taskbar = _taskbarRect;
+                if (bounds.IntersectsWith(taskbar))
+                {
+                    style = await AdaptiveAppearance.DetectAsync(bounds, taskbar, _style);
+                    if (_form.IsDisposed || _form.Disposing || version != _themeVersion || !_cfg.SmartStyle ||
+                        taskbar != _taskbarRect || !_form.Visible || bounds != _form.RectangleToScreen(_form.ClientRectangle)) return;
+                    if (style == null && !force) return;
+                }
+            }
+            bool light = style?.Light ?? _winHelper.IsSystemLightTheme();
+            if (!force && light == _lastIsLightTheme && style == _style) return;
+            _lastIsLightTheme = light;
+            _style = style;
+            _tooltipTheme = null;
 
-            if (_cfg.TaskbarCustomStyle)
+            if (_cfg.TaskbarCustomStyle && !_cfg.SmartStyle)
             {
                 try 
                 {
@@ -72,7 +104,7 @@ namespace LiteMonitor.src.UI.Helpers
             }
             else
             {
-                if (isLight) _transparentKey = Color.FromArgb(210, 210, 211); 
+                if (light) _transparentKey = Color.FromArgb(210, 210, 211);
                 else _transparentKey = Color.FromArgb(40, 40, 41);       
             }
 
@@ -117,90 +149,38 @@ namespace LiteMonitor.src.UI.Helpers
         {
             if (_hTaskbar == IntPtr.Zero) return;
 
-            int leftScreen = _taskbarRect.Left;
-            int topScreen;
-
-            // ★★★ 垂直任务栏定位 ★★★
-            if (IsVertical())
+            bool vertical = IsVertical();
+            if (_winHelper.UsesInternalLayout)
             {
-                // 如果策略自带布局逻辑 (如 Win10 挤占模式)，直接委托处理
-                if (_winHelper.UsesInternalLayout)
-                {
-                    // 注意：垂直模式下，Width 是固定的（任务栏宽度），Height 是 Monitor 高度
-                    _winHelper.SetPosition(_hTaskbar, 0, 0, _taskbarRect.Width, _form.Height, _cfg.TaskbarManualOffset, _cfg.TaskbarAlignLeft);
-                    return;
-                }
-
-                // 尝试定位到托盘上方
-                int bottomLimit = _taskbarRect.Bottom;
-                
-                if (_hTray != IntPtr.Zero && _winHelper.GetWindowRectWrapper(_hTray, out Rectangle trayRect))
-                {
-                    if (trayRect.Top >= _taskbarRect.Top && trayRect.Bottom <= _taskbarRect.Bottom)
-                    {
-                        bottomLimit = trayRect.Top;
-                    }
-                }
-
-                topScreen = bottomLimit - _form.Height - _cfg.TaskbarManualOffset - 6;
-                if (topScreen < _taskbarRect.Top) topScreen = _taskbarRect.Top;
-
-                _winHelper.SetPosition(_hTaskbar, leftScreen, topScreen, _taskbarRect.Width, _form.Height);
+                _winHelper.SetPosition(_hTaskbar, 0, 0, vertical ? _taskbarRect.Width : panelWidth,
+                    vertical ? _form.Height : _taskbarHeight, _cfg.TaskbarManualOffset, _cfg.TaskbarAlignLeft);
                 return;
             }
 
-            // ★★★ 水平任务栏定位 ★★★
-
-            Screen currentScreen = Screen.FromRectangle(_taskbarRect);
-            if (currentScreen == null) currentScreen = Screen.PrimaryScreen;
-            
-            bool sysCentered = TaskbarWinHelper.IsCenterAligned();
-            bool isPrimary = currentScreen.Primary;
-            
-            int rawWidgetWidth = TaskbarWinHelper.GetWidgetsWidth();      
-            int manualOffset = _cfg.TaskbarManualOffset; 
-            int leftModeTotalOffset = rawWidgetWidth + manualOffset;
-            int sysRightAvoid = sysCentered ? 0 : rawWidgetWidth;
-            int rightModeTotalOffset = sysRightAvoid + manualOffset;
-
-            int timeWidth = _isWin11 ? 90 : 0; 
-            bool alignLeft = _cfg.TaskbarAlignLeft && sysCentered; 
-
-            topScreen = _taskbarRect.Top;
-
-            if (alignLeft)
+            Rectangle tray = default;
+            bool hasTray = _hTray != IntPtr.Zero && _winHelper.GetWindowRectWrapper(_hTray, out tray);
+            if (vertical)
             {
-                int startX = _taskbarRect.Left + 6;
-                if (leftModeTotalOffset > 0) startX += leftModeTotalOffset;
-                leftScreen = startX;
+                int limit = hasTray && tray.Top >= _taskbarRect.Top && tray.Bottom <= _taskbarRect.Bottom
+                    ? tray.Top : _taskbarRect.Bottom;
+                int top = Math.Max(_taskbarRect.Top, limit - _form.Height - _cfg.TaskbarManualOffset - 6);
+                _winHelper.SetPosition(_hTaskbar, _taskbarRect.Left, top, _taskbarRect.Width, _form.Height);
+                return;
             }
+
+            var (centered, widgetWidth) = TaskbarWinHelper.GetOptions();
+            int left;
+            if (centered && _cfg.TaskbarAlignLeft)
+                left = _taskbarRect.Left + 6 + Math.Max(0, widgetWidth + _cfg.TaskbarManualOffset);
             else
             {
-                // 如果策略自带布局逻辑 (如 Win10 挤占模式)，直接委托处理
-                // 我们不需要计算 Right 偏移，位置由 Strategy 内部决定
-                if (_winHelper.UsesInternalLayout)
-                {
-                    _winHelper.SetPosition(_hTaskbar, 0, 0, panelWidth, _taskbarHeight, _cfg.TaskbarManualOffset, _cfg.TaskbarAlignLeft);
-                    return;
-                }
-
-                if (isPrimary && _hTray != IntPtr.Zero && _winHelper.GetWindowRectWrapper(_hTray, out Rectangle tray))
-                {
-                    leftScreen = tray.Left - panelWidth - 6;
-                    leftScreen -= rightModeTotalOffset;
-                }
-                else
-                {
-                    leftScreen = _taskbarRect.Right - panelWidth - 10;
-                    leftScreen -= rightModeTotalOffset;
-                    leftScreen -= timeWidth;
-                }
+                int limit = hasTray ? tray.Left - 6 : _taskbarRect.Right - 10 - (_isWin11 ? 90 : 0);
+                left = limit - panelWidth - _cfg.TaskbarManualOffset - (centered ? 0 : widgetWidth);
             }
-
-            _winHelper.SetPosition(_hTaskbar, leftScreen, topScreen, panelWidth, _taskbarHeight);
+            _winHelper.SetPosition(_hTaskbar, left, _taskbarRect.Top, panelWidth, _taskbarHeight);
         }
 
-        public void BuildVerticalLayout(List<Column> cols)
+        public void BuildVerticalLayout(List<Column> cols, Font font)
         {
             var s = _cfg.GetStyle(); 
             
@@ -208,7 +188,7 @@ namespace LiteMonitor.src.UI.Helpers
             if (w < 20) w = 60; 
 
             int itemHeight = (int)(s.Size * 1.5f + 6); 
-            if (itemHeight < 20) itemHeight = 20;
+            itemHeight = Math.Max(20, _cfg.SmartStyle ? font.Height + 4 : itemHeight);
 
             int margin = Math.Max(0, s.Inner / 2);
             int contentWidth = w - (margin * 2);
@@ -246,7 +226,7 @@ namespace LiteMonitor.src.UI.Helpers
         // =================================================================
         // 交互动作
         // =================================================================
-        public async void HandleDoubleClick(MainForm mainForm, UIController ui)
+        public void HandleDoubleClick(MainForm mainForm, UIController ui)
         {
             switch (_cfg.TaskbarDoubleClickAction)
             {
@@ -258,12 +238,6 @@ namespace LiteMonitor.src.UI.Helpers
                 case 3: 
                     foreach (Form f in Application.OpenForms) { if (f is TrafficHistoryForm) { f.Activate(); return; } }
                     new TrafficHistoryForm(_cfg).Show(); 
-                    break;
-                case 4: 
-                    try { using (var form = new CleanMemoryForm()) await form.StartCleaningAsync(); } catch { } 
-                    break;
-                case 5:
-                    Core.Actions.WebActions.OpenWebMonitor(_cfg);
                     break;
                 case 0: 
                 default:

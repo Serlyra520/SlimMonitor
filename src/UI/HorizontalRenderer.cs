@@ -1,6 +1,6 @@
-using LiteMonitor.src.Core;
+using SlimMonitor.src.Core;
 
-namespace LiteMonitor
+namespace SlimMonitor
 {
     /// <summary>
     /// 横版渲染器（基于列结构绘制）
@@ -45,54 +45,29 @@ namespace LiteMonitor
 
         private static void DrawItem(Graphics g, MetricItem it, Rectangle rc, Theme t)
         {
-            // 使用 MetricItem 统一格式化 (横屏模式=true)
-            string value = it.GetFormattedText(true);
+            string value = it.GetFormattedText(false);
             Color valColor = it.GetTextColor(t);
 
-            // ★★★ 策略 A: 纯文本模式 (隐藏标签) ★★★
-            // 适用于 IP、Dashboard 文本，直接居左显示
-            // 逻辑：如果 ShortLabel 被显式设为空格或空，则视为隐藏标签
-            bool hideLabel = string.IsNullOrEmpty(it.ShortLabel) || it.ShortLabel == " ";
+            DrawPair(g, rc, it.Label, value, t.FontItem,
+                string.IsNullOrWhiteSpace(it.Label) ? t.FontItem : t.FontValue,
+                ThemeManager.ParseColor(t.Color.TextPrimary), valColor);
+        }
 
-            if (hideLabel)
+        internal static void DrawPair(Graphics g, Rectangle bounds, string label, string value,
+            Font labelFont, Font valueFont, Color text, Color number)
+        {
+            const TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
+            if (string.IsNullOrWhiteSpace(label))
             {
-                // 可以根据偏好选择 Left 或 Center，这里选用 Left 比较稳妥
-                TextRenderer.DrawText(
-                    g,
-                    value,
-                    t.FontItem,
-                    rc,
-                    valColor,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding
-                );
+                TextRenderer.DrawText(g, value, valueFont, bounds, number, flags);
                 return;
             }
 
-            // ★★★ 策略 B: 标准标签模式 ★★★
-            // Label (左对齐)
-            // 优化：直接使用缓存的 ShortLabel
-            string label = !string.IsNullOrEmpty(it.ShortLabel) ? it.ShortLabel : it.Label;
-            if (string.IsNullOrEmpty(label)) label = it.Key;
-
-            TextRenderer.DrawText(
-                g,
-                label,
-                t.FontItem,
-                rc,
-                ThemeManager.ParseColor(t.Color.TextPrimary),
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding
-            );
-
-            // Value (右对齐)
-            // ★★★ 修复：统一使用 Item 字体 (即标签字体)，与任务栏保持一致 ★★★
-            TextRenderer.DrawText(
-                g,
-                value,
-                t.FontValue,
-                rc,
-                valColor,
-                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding
-            );
+            int space = bounds.Width - TextRenderer.MeasureText(g, value, valueFont, Size.Empty, flags).Width - UIUtils.S(2);
+            if (space > 0)
+                TextRenderer.DrawText(g, label, labelFont, new Rectangle(bounds.X, bounds.Y, space, bounds.Height), text, flags);
+            TextRenderer.DrawText(g, value, valueFont, bounds, number, flags | TextFormatFlags.Right);
         }
     }
 }

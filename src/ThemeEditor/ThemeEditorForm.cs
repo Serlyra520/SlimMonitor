@@ -1,722 +1,287 @@
-using System;
-using System.Drawing;
-using System.Linq;
-using System.Windows.Forms;
-using System.Drawing.Text;
-using LiteMonitor.src.Core;
+using SlimMonitor.src.Core;
+using SlimMonitor.src.UI.Controls;
+using static SlimMonitor.src.Core.UIUtils;
 
-namespace LiteMonitor.ThemeEditor
+namespace SlimMonitor.ThemeEditor;
+
+public sealed class ThemeEditorForm : Form
 {
-    /// <summary>
-    /// LiteMonitor 主题编辑器主窗口
-    /// 左侧：主题管理
-    /// 中间：TabControl（Layout / Font / Colors / Threshold）
-    /// 右侧：ThemePreviewControl（实时预览）
-    /// </summary>
-    public class ThemeEditorForm : Form
+    private readonly Settings _cfg;
+    private readonly Action<string> _apply;
+    private readonly ThemePreviewControl _preview;
+    private readonly LiteComboBox _themes = new();
+    private readonly Panel _fields = new BufferedPanel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Color.White };
+    private readonly List<LiteButton> _tabs = new();
+    private readonly LiteCheck _canvas;
+    private Theme _theme = new();
+    private int _tab;
+    private string _name = "";
+    private bool _dirty;
+
+
+    public ThemeEditorForm(Settings cfg, Action<string> apply)
     {
-        // 左栏：主题管理
-        private ListBox? lstThemes;
-        private Button? btnNew;
-        private Button? btnRename;
-        private Button? btnCopy;
-        private Button? btnDelete;
-
-        // 中间：TabControl + 编辑页
-        private TabControl? tab;
-        private Panel? pageLayout;
-        private Panel? pageFont;
-        private Panel? pageColors;
-
-        // 右栏：预览
-        private ThemePreviewControl? preview;
-
-        private Theme? _theme;
-        private string _currentThemeName = "";
-
-        // 系统字体缓存
-        private InstalledFontCollection _fontCollection;
-
-        public ThemeEditorForm()
+        _cfg = cfg;
+        _apply = apply;
+        Text = LanguageManager.T("Menu.ThemeEditor");
+        Font = UIFonts.Regular(9);
+        ForeColor = UIColors.TextMain;
+        BackColor = UIColors.MainBg;
+        MinimumSize = S(new Size(790, 500));
+        Size = S(new Size(930, 680));
+        StartPosition = FormStartPosition.CenterScreen;
+        Padding = S(new Padding(20, 16, 20, 14));
+        var top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = S(52), WrapContents = false };
+        _themes.Width = S(220);
+        _themes.AccessibleName = LanguageManager.T("Menu.Theme");
+        _themes.Inner.SelectionChangeCommitted += (_, _) =>
         {
-            Text = "LiteMonitor Theme Editor";
-            StartPosition = FormStartPosition.CenterScreen;
-            
-            // DPI 缩放支持
-            AutoScaleMode = AutoScaleMode.Dpi;
-            AutoScaleDimensions = new SizeF(96F, 96F);
-            
-            // 基础尺寸（96 DPI 下的尺寸）
-            int baseWidth = 1050;
-            int baseHeight = 720;
-            
-            // 计算 DPI 缩放后的尺寸
-            using (Graphics g = CreateGraphics())
-            {
-                float dpiScaleX = g.DpiX / 96f;
-                float dpiScaleY = g.DpiY / 96f;
-                
-                Width = (int)(baseWidth * dpiScaleX);
-                Height = (int)(baseHeight * dpiScaleY);
-                MinimumSize = new Size((int)(baseWidth * dpiScaleX), (int)(baseHeight * dpiScaleY));
-            }
-
-            DoubleBuffered = true;
-
-            _fontCollection = new InstalledFontCollection();
-
-            BuildUI();
-            LoadThemeList();
+            if (ConfirmDiscard()) LoadTheme(_themes.Inner.Text);
+            else _themes.SelectedItem = _name;
+        };
+        top.Controls.Add(_themes);
+        void ActionButton(string title, Action click)
+        {
+            var button = new LiteButton(title);
+            button.Click += (_, _) => Run(click);
+            top.Controls.Add(button);
         }
+        ActionButton(LanguageManager.T("Editor.New"), () => NameTheme(false, false));
+        ActionButton(LanguageManager.T("Editor.Duplicate"), () => NameTheme(true, false));
+        ActionButton(LanguageManager.T("Editor.Rename"), () => NameTheme(false, true));
+        ActionButton(LanguageManager.T("Editor.Delete"), DeleteTheme);
 
-        // ============================================================
-        // 初始化 UI 布局
-        // ============================================================
-        private void BuildUI()
+        var bottom = new Panel { Dock = DockStyle.Bottom, Height = S(56) };
+        _canvas = new LiteCheck(cfg.CanvasActive);
+        var previewToggle = _canvas.WithCaption(LanguageManager.T("Editor.PreviewCanvas"));
+        previewToggle.Location = new Point(0, S(17));
+        _canvas.CheckedChanged += (_, _) => Preview();
+        bottom.Controls.Add(previewToggle);
+        var save = new LiteButton(LanguageManager.T("Editor.Save"));
+        var use = new LiteButton(LanguageManager.T("Editor.SaveAndUse"), true);
+        var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Dock = DockStyle.Right, Padding = S(new Padding(0,14,0,0)) };
+        actions.Controls.AddRange([save, use]);
+        bottom.Controls.Add(actions);
+        save.Click += (_, _) => Run(SaveTheme);
+        use.Click += (_, _) => Run(() => { SaveTheme(); _apply(_name); Close(); });
+        var inspector = new Panel { Dock = DockStyle.Left, Width = S(384), Padding = S(new Padding(0,0,18,0)) };
+        var tabs = new FlowLayoutPanel { Dock = DockStyle.Top, Height = S(52), WrapContents = false };
+        foreach (string title in new[] { LanguageManager.T("Editor.Colors"), LanguageManager.T("Editor.Fonts"), LanguageManager.T("Editor.Layout") })
         {
-            // 获取 DPI 缩放比例
-            float dpiScale = GetDpiScale();
-            
-            // ------------- 中间：TabControl -------------
-            tab = new TabControl
+            var b = new LiteButton(title);
+            b.Click += (_, _) => { _tab = _tabs.IndexOf(b); BuildFields(); };
+            tabs.Controls.Add(b);
+            _tabs.Add(b);
+        }
+        inspector.Controls.Add(_fields);
+        inspector.Controls.Add(tabs);
+        _preview = new ThemePreviewControl(cfg) { Dock = DockStyle.Fill };
+        Controls.AddRange([_preview, inspector, top, bottom]);
+        LoadTheme(cfg.Skin);
+        FormClosing += (_, e) => { if (e.CloseReason == CloseReason.UserClosing) e.Cancel = !ConfirmDiscard(); };
+    }
+
+    private void Run(Action action)
+    {
+        try { action(); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error); }
+    }
+
+    private bool ConfirmDiscard() => !_dirty || MessageBox.Show(this, LanguageManager.T("Editor.ConfirmDiscard"),
+        Text, MessageBoxButtons.YesNo) == DialogResult.Yes;
+
+    private void LoadTheme(string name)
+    {
+        var names = ThemeFileService.ListThemes();
+        if (!names.Contains(name)) name = ThemeManager.DefaultName;
+        _themes.Items.Clear();
+        _themes.Items.AddRange(names.ToArray());
+        try
+        {
+            var theme = ThemeFileService.LoadTheme(name);
+            _theme.DisposeFonts();
+            _theme = theme;
+            _name = name;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, Text);
+        }
+        _themes.SelectedItem = _name;
+        Text = LanguageManager.T("Menu.ThemeEditor");
+        BuildFields();
+        Preview();
+        _dirty = false;
+    }
+
+    private void Preview() => _preview.SetTheme(_theme, _canvas.Checked);
+    private void Changed()
+    {
+        Text = LanguageManager.T("Menu.ThemeEditor") + " *";
+        _dirty = true;
+        Preview();
+    }
+
+    private void BuildFields()
+    {
+        foreach (var tab in _tabs)
+        {
+            bool selected = tab == _tabs[_tab];
+            tab.BackColor = selected ? UIColors.NavSelected : UIColors.MainBg;
+            tab.ForeColor = selected ? UIColors.Primary : UIColors.TextSub;
+        }
+        _fields.SuspendLayout();
+        while (_fields.Controls.Count != 0) _fields.Controls[0].Dispose();
+        _fields.AutoScrollPosition = Point.Empty;
+        int y = S(8);
+        void Add(string label, Control control)
+        {
+            control.AccessibleName = label;
+            _fields.Controls.Add(new Label { Text = label, AutoEllipsis = true, ForeColor = UIColors.TextSub,
+                TextAlign = ContentAlignment.MiddleLeft, Bounds = new Rectangle(S(16), y, S(142), S(38)) });
+            control.Location = new Point(S(330) - control.Width, y + (S(38) - control.Height)/2);
+            _fields.Controls.Add(control);
+            y += S(40);
+        }
+        void Swatch(string label, string value, Action<string> update)
+        {
+            var button = new LiteButton(value) { Width = S(116), Height = S(29) };
+            void SetColor(string hex)
             {
-                Dock = DockStyle.Fill,
-                Alignment = TabAlignment.Top,
-                Font = new Font("Microsoft YaHei UI", 10) // 字体自动 DPI 缩放
+                button.Text = hex;
+                button.BackColor = ThemeManager.ParseColor(hex);
+                button.ForeColor = button.BackColor.GetBrightness() < .56 ? Color.White : UIColors.TextMain;
+            }
+            SetColor(value);
+            button.Click += (_, _) =>
+            {
+                using var dialog = new ColorDialog { FullOpen = true, Color = button.BackColor };
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                SetColor($"#{dialog.Color.R:X2}{dialog.Color.G:X2}{dialog.Color.B:X2}");
+                update(button.Text);
+                Changed();
             };
-            
-            pageLayout = new Panel { AutoScroll = true, Dock = DockStyle.Fill };
-            pageFont = new Panel { AutoScroll = true, Dock = DockStyle.Fill };
-            pageColors = new Panel { AutoScroll = true, Dock = DockStyle.Fill };
-            
-            
-            var tpColors = new TabPage(" 颜色 / Colors ");
-            tpColors.Controls.Add(pageColors);
-            tab.TabPages.Add(tpColors);
-
-            var tpFont = new TabPage(" 字体 / Font ");
-            tpFont.Controls.Add(pageFont);
-            tab.TabPages.Add(tpFont);
-
-            var tpLayout = new TabPage(" 界面布局 / Layout ");
-            tpLayout.Controls.Add(pageLayout);
-            tab.TabPages.Add(tpLayout);
-
-           
-
-            
-            
-            // ------------- 右侧：预览 -------------
-            preview = new ThemePreviewControl
-            {
-                Dock = DockStyle.Right,
-                Width = (int)((this.Width / 3.0) * dpiScale),
-                BackColor = Color.White,
-                BorderStyle = BorderStyle.FixedSingle
-            };
-            
-            // ------------- 左侧：主题管理 -------------
-            var leftPanel = new Panel
-            {
-                Dock = DockStyle.Left,
-                Width = (int)(220 * dpiScale),
-                Padding = new Padding((int)(10 * dpiScale)),
-                BackColor = Color.WhiteSmoke
-            };
-            
-            lstThemes = new ListBox
-            {
-                Dock = DockStyle.Top,
-                Height = (int)(500 * dpiScale),
-                Font = new Font("Microsoft YaHei UI", 10), // 字体自动 DPI 缩放
-            };
-            lstThemes.SelectedIndexChanged += (_, __) => LoadSelectedTheme();
-            leftPanel.Controls.Add(lstThemes);
-
-            
-            btnDelete = new Button { Text = "删除主题 / Delete Theme", Dock = DockStyle.Top, Height = (int)(40 * dpiScale) };
-            btnDelete.Click += (_, __) => CmdDeleteTheme();
-            leftPanel.Controls.Add(btnDelete);
-
-            btnCopy = new Button { Text = "复制主题 / Copy Theme", Dock = DockStyle.Top, Height = (int)(40 * dpiScale) };
-            btnCopy.Click += (_, __) => CmdCopyTheme();
-            leftPanel.Controls.Add(btnCopy);
-
-            btnRename = new Button { Text = "重命名主题 / Rename Theme", Dock = DockStyle.Top, Height = (int)(40 * dpiScale) };
-            btnRename.Click += (_, __) => CmdRenameTheme();
-            leftPanel.Controls.Add(btnRename);
-
-             
-            btnNew = new Button { Text = "新建主题 / New Theme", Dock = DockStyle.Top, Height = (int)(40 * dpiScale) };
-            btnNew.Click += (_, __) => CmdNewTheme();
-            leftPanel.Controls.Add(btnNew);
-            
-            // 按照正确的顺序添加控件到主窗体
-            Controls.Add(tab);      // 先添加填充中间的控件
-            Controls.Add(preview);  // 再添加右侧控件
-            Controls.Add(leftPanel); // 最后添加左侧控件
-
-            // 确保预览区域自适应宽度
-            void UpdatePreviewWidth()
-            {
-                // 计算预览区域宽度，留出左侧面板和中间选项卡的空间
-                int remainingWidth = this.Width - leftPanel.Width - (int)(20 * dpiScale); // 减去左侧面板宽度和一些边距
-                preview.Width = Math.Max((int)(240 * dpiScale), remainingWidth / 3); // 确保最小宽度为240
-            }
-            
-            // 初始化时设置宽度
-            UpdatePreviewWidth();
-            
-            // 窗口大小改变时更新宽度
-            this.Resize += (_, __) =>
-            {
-                UpdatePreviewWidth();
-            };
+            Add(label, button);
         }
-
-        // ============================================================
-        // 加载主题列表
-        // ============================================================
-        private void LoadThemeList()
+        void Number(string label, double value, Action<double> update, int min = 0, int max = 80, bool fractional = false)
         {
-            lstThemes.Items.Clear();
-            foreach (var t in ThemeFileService.ListThemes())
-                lstThemes.Items.Add(t);
-
-            if (lstThemes.Items.Count > 0)
-                lstThemes.SelectedIndex = 0;
+            var box = new NumericUpDown { Width = S(100), Minimum = min, Maximum = max, DecimalPlaces = fractional ? 1 : 0,
+                Increment = fractional ? .5m : 1, Value = (decimal)Math.Clamp(value, min, max) };
+            box.ValueChanged += (_, _) => { update((double)box.Value); Changed(); };
+            box.AccessibleName = label;
+            Add(label, new EditorField(box, 100));
         }
-
-        // ============================================================
-        // 获取 DPI 缩放比例
-        // ============================================================
-        private float GetDpiScale()
+        void Toggle(string label, bool value, Action<bool> update)
         {
-            using (Graphics g = CreateGraphics())
-            {
-                return g.DpiX / 96f;
-            }
+            var check = new LiteCheck(value) { AutoSize = false, Size = S(new Size(36, 24)) };
+            check.CheckedChanged += (_, _) => { update(check.Checked); Changed(); };
+            Add(label, check);
         }
 
-        // ============================================================
-        // 加载选中的主题
-        // ============================================================
-        private void LoadSelectedTheme()
+        if (_tab == 0)
         {
-            if (lstThemes.SelectedItem == null) return;
-
-            _currentThemeName = lstThemes.SelectedItem.ToString()!;
-            try
-            {
-                _theme = ThemeFileService.LoadTheme(_currentThemeName);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show("无法加载主题：\n" + ex.Message);
-                return;
-            }
-
-            BuildLayoutPage();
-            BuildFontPage();
-            BuildColorsPage();
-
-            preview.SetTheme(_theme);
+            var c = _theme.Color;
+            Swatch(LanguageManager.T("Editor.Background"), c.Background, v => c.Background = v);
+            Swatch(LanguageManager.T("Editor.GroupSurface"), c.GroupBackground, v => c.GroupBackground = v);
+            Swatch(LanguageManager.T("Editor.Title"), c.TextTitle, v => c.TextTitle = v);
+            Swatch(LanguageManager.T("Editor.GroupLabel"), c.TextGroup, v => c.TextGroup = v);
+            Swatch(LanguageManager.T("Editor.MetricLabel"), c.TextPrimary, v => c.TextPrimary = v);
+            Swatch(LanguageManager.T("Editor.Normal"), c.ValueSafe, v => c.ValueSafe = v);
+            Swatch(LanguageManager.T("Editor.Warning"), c.ValueWarn, v => c.ValueWarn = v);
+            Swatch(LanguageManager.T("Editor.Critical"), c.ValueCrit, v => c.ValueCrit = v);
+            Swatch(LanguageManager.T("Editor.Track"), c.BarBackground, v => c.BarBackground = v);
+            Swatch(LanguageManager.T("Editor.NormalBar"), c.BarLow, v => c.BarLow = v);
+            Swatch(LanguageManager.T("Editor.WarningBar"), c.BarMid, v => c.BarMid = v);
+            Swatch(LanguageManager.T("Editor.CriticalBar"), c.BarHigh, v => c.BarHigh = v);
         }
-
-
-        // ============================================================
-        // 页面构建：Layout
-        // ============================================================
-        private void BuildLayoutPage()
+        else if (_tab == 1)
         {
-            pageLayout.Controls.Clear();
-            if (_theme == null) return;
-
-            float dpiScale = GetDpiScale();
-            int y = (int)(10 * dpiScale);
-
-            NumericUpDown AddNum(string label, Func<int> get, Action<int> set)
+            var f = _theme.Font;
+            var names = FontFamily.Families.Select(font => { using (font) return font.Name; }).ToArray();
+            void Family(string label, string name, Action<string> update)
             {
-                pageLayout.Controls.Add(new Label
-                {
-                    Text = label,
-                    Location = new Point((int)(10 * dpiScale), y + (int)(4 * dpiScale)),
-                    Width = (int)(240 * dpiScale),
-                    Height = (int)(25 * dpiScale) // Fix DPI clipping
-                });
-
-                var n = new NumericUpDown
-                {
-                    Location = new Point((int)(260 * dpiScale), y),
-                    Width = (int)(100 * dpiScale),
-                    Minimum = 0,
-                    Maximum = 2000,
-                    Value = get()
-                };
-                n.ValueChanged += (_, __) => { set((int)n.Value); preview.SetTheme(_theme!); };
-                pageLayout.Controls.Add(n);
-
-                y += (int)(36 * dpiScale);
-                return n;
+                var box = new LiteComboBox { Width = S(166) };
+                box.Items.AddRange(names);
+                box.SelectedItem = name;
+                box.Inner.SelectionChangeCommitted += (_, _) => { update(box.Inner.Text); Changed(); };
+                Add(label, box);
             }
-
-            var L = _theme.Layout;
-
-            //AddNum("界面宽度 / Width (px)", () => L.Width, v => L.Width = v);
-            pageLayout.Controls.Add(new Label
-            {
-                Text = "说明：窗体圆角设置暂不支持预览 且仅win10下修改圆角有效",
-                Location = new Point((int)(10 * dpiScale), y),
-                Width = (int)(350 * dpiScale),
-                Height = (int)(20 * dpiScale), // Fix DPI clipping
-                ForeColor = Color.Gray,
-                Font = new Font("Microsoft YaHei UI", 8f)
-            });
-            y += (int)(25 * dpiScale);
-            AddNum("窗体圆角 / CornerRadius (px)", () => L.CornerRadius, v => L.CornerRadius = v);
-            AddNum("行高 / RowHeight (px)", () => L.RowHeight, v => L.RowHeight = v);
-            AddNum("内边距 / Padding (px)", () => L.Padding, v => L.Padding = v);
-            AddNum("组块圆角 / GroupRadius (px)", () => L.GroupRadius, v => L.GroupRadius = v);
-            AddNum("组块内边距 / GroupPadding (px)", () => L.GroupPadding, v => L.GroupPadding = v);
-            AddNum("组块间距 / GroupSpacing (px)", () => L.GroupSpacing, v => L.GroupSpacing = v);
-            AddNum("组块底部留白 / GroupBottom (px)", () => L.GroupBottom, v => L.GroupBottom = v);
-            AddNum("监控项间距 / ItemGap (px)", () => L.ItemGap, v => L.ItemGap = v);
-            AddNum("组标题偏移 / GroupTitleOffset (px)", () => L.GroupTitleOffset, v => L.GroupTitleOffset = v);
-
-            AddSaveButton(pageLayout);
+            Family(LanguageManager.T("Editor.LabelFont"), f.Family, v => f.Family = v);
+            Family(LanguageManager.T("Editor.ValueFont"), f.ValueFamily, v => f.ValueFamily = v);
+            Toggle(LanguageManager.T("Editor.Bold"), f.Bold, v => f.Bold = v);
+            Number(LanguageManager.T("Editor.TitleSize"), f.Title, v => f.Title = v, 9, 40, true);
+            Number(LanguageManager.T("Editor.GroupSize"), f.Group, v => f.Group = v, 9, 40, true);
+            Number(LanguageManager.T("Editor.LabelSize"), f.Item, v => f.Item = v, 9, 40, true);
+            Number(LanguageManager.T("Editor.ValueSize"), f.Value, v => f.Value = v, 9, 60, true);
         }
-
-
-        // ============================================================
-        // 页面构建：Font
-        // ============================================================
-        private void BuildFontPage()
+        else
         {
-            pageFont.Controls.Clear();
-            if (_theme == null) return;
-
-            float dpiScale = GetDpiScale();
-            int y = (int)(10 * dpiScale);
-
-            // 系统字体
-            var fonts = _fontCollection.Families.Select(f => f.Name).OrderBy(n => n).ToList();
-
-            ComboBox AddFontCombo(string label, Func<string> get, Action<string> set)
-            {
-                pageFont.Controls.Add(new Label
-                {
-                    Text = label,
-                    Location = new Point((int)(10 * dpiScale), y + (int)(4 * dpiScale)),
-                    Width = (int)(180 * dpiScale),
-                    Height = (int)(25 * dpiScale) // Fix DPI clipping
-                });
-
-                var combo = new ComboBox
-                {
-                    Location = new Point((int)(200 * dpiScale), y),
-                    Width = (int)(180 * dpiScale),
-                    DropDownStyle = ComboBoxStyle.DropDownList
-                };
-
-                combo.Items.AddRange(fonts.ToArray());
-                combo.SelectedItem = get();
-                combo.SelectedIndexChanged += (_, __) =>
-                {
-                    set(combo.SelectedItem.ToString()!);
-                    _theme!.BuildFonts(); // 添加这一行来构建新的字体
-                    preview.SetTheme(_theme!);
-                };
-
-                pageFont.Controls.Add(combo);
-                y += (int)(36 * dpiScale);
-
-                return combo;
-            }
-
-            NumericUpDown AddNum(string label, Func<double> get, Action<int> set)
-            {
-                pageFont.Controls.Add(new Label
-                {
-                    Text = label,
-                    Location = new Point((int)(10 * dpiScale), y + (int)(4 * dpiScale)),
-                    Width = (int)(180 * dpiScale),
-                    Height = (int)(25 * dpiScale) // Fix DPI clipping
-                });
-
-                var n = new NumericUpDown
-                {
-                    Location = new Point((int)(200 * dpiScale), y),
-                    Width = (int)(150 * dpiScale),
-                    Minimum = 8,
-                    Maximum = 72,
-                    Value = (decimal)get()
-                };
-                n.ValueChanged += (_, __) =>
-                {
-                    set((int)n.Value);
-                    _theme!.BuildFonts();
-                    preview.SetTheme(_theme!);
-                };
-                pageFont.Controls.Add(n);
-
-                y += (int)(36 * dpiScale);
-                return n;
-            }
-
-            var F = _theme.Font;
-
-            AddFontCombo("主字体 / Font Family", () => F.Family, v => F.Family = v);
-            AddFontCombo("数值字体 / Value Font", () => F.ValueFamily, v => F.ValueFamily = v);
-
-            AddNum("标题字号 / Title Size (pt)", () => F.Title, v => F.Title = v);
-            AddNum("组标题字号 / GroupTitle Size (pt)", () => F.Group, v => F.Group = v);
-            AddNum("项目字号 / Item Size (pt)", () => F.Item, v => F.Item = v);
-            AddNum("数值字号 / Value Size (pt)", () => F.Value, v => F.Value = v);
-
-            var chkBold = new CheckBox
-            {
-                Text = "加粗 / Bold",   
-                Location = new Point((int)(10 * dpiScale), y),
-                Checked = F.Bold
-            };
-            chkBold.CheckedChanged += (_, __) =>
-            {
-                F.Bold = chkBold.Checked;
-                _theme.BuildFonts();
-                preview.SetTheme(_theme!);
-            };
-            pageFont.Controls.Add(chkBold);
-
-            y += (int)(40 * dpiScale);
-
-            AddSaveButton(pageFont);
+            var l = _theme.Layout;
+            Toggle(LanguageManager.T("Editor.ShowTitle"), l.ShowTitle, v => l.ShowTitle = v);
+            Toggle(LanguageManager.T("Editor.GroupLabels"), l.ShowGroups, v => l.ShowGroups = v);
+            Number(LanguageManager.T("Editor.CornerRadius"), l.CornerRadius, v => l.CornerRadius = (int)v);
+            Number(LanguageManager.T("Editor.RowHeight"), l.RowHeight, v => l.RowHeight = (int)v, 26, 160);
+            Number(LanguageManager.T("Editor.Padding"), l.Padding, v => l.Padding = (int)v, 0, 48);
+            Number(LanguageManager.T("Editor.GroupRadius"), l.GroupRadius, v => l.GroupRadius = (int)v);
+            Number(LanguageManager.T("Editor.GroupPadding"), l.GroupPadding, v => l.GroupPadding = (int)v);
+            Number(LanguageManager.T("Editor.GroupSpacing"), l.GroupSpacing, v => l.GroupSpacing = (int)v);
+            Number(LanguageManager.T("Editor.BottomSpacing"), l.GroupBottom, v => l.GroupBottom = (int)v);
+            Number(LanguageManager.T("Editor.RowSpacing"), l.ItemGap, v => l.ItemGap = (int)v);
+            Number(LanguageManager.T("Editor.LabelOffset"), l.GroupTitleOffset, v => l.GroupTitleOffset = (int)v);
         }
+        _fields.ResumeLayout(true);
+    }
 
+    private void SaveTheme()
+    {
+        _theme.Name = _name;
+        ThemeFileService.SaveTheme(_name, _theme);
+        Text = LanguageManager.T("Menu.ThemeEditor") + "   " + LanguageManager.T("Editor.Saved");
+        _dirty = false;
+    }
 
-        // ============================================================
-        // 页面构建：Colors
-        // ============================================================
-        private void BuildColorsPage()
+    private void NameTheme(bool copy, bool rename)
+    {
+        if (rename && (ThemeManager.IsPreset(_name) || _name == Settings.Load().Skin))
         {
-            pageColors.Controls.Clear();
-            if (_theme == null) return;
-
-            float dpiScale = GetDpiScale();
-            int y = (int)(10 * dpiScale);
-
-            Button AddColor(string label, Func<string> get, Action<string> set)
-            {
-                pageColors.Controls.Add(new Label
-                {
-                    Text = label,
-                    Location = new Point((int)(10 * dpiScale), y + (int)(6 * dpiScale)),
-                    Width = (int)(210 * dpiScale),
-                    Height = (int)(25 * dpiScale) // Fix DPI clipping
-                });
-
-                // 获取当前颜色
-                Color currentColor = ThemeManager.ParseColor(get());
-                
-                // 简单的对比度计算：根据颜色亮度决定文字颜色
-                var brightness = (currentColor.R * 0.299 + currentColor.G * 0.587 + currentColor.B * 0.114);
-                var textColor = brightness > 127 ? Color.Black : Color.White;
-                
-                var btn = new Button
-                {
-                    Location = new Point((int)(220 * dpiScale), y),
-                    Width = (int)(120 * dpiScale),
-                    Height = (int)(30 * dpiScale), // 稍微增加高度
-                    Text = get(),
-                    BackColor = currentColor, // 设置按钮背景色为当前颜色
-                    ForeColor = textColor // 根据背景亮度设置文字颜色
-                };
-
-                btn.Click += (_, __) =>
-                {
-                    using var cd = new ColorDialog();
-                    cd.Color = ThemeManager.ParseColor(get());
-                    // 配置新版颜色选择器选项
-                    cd.AllowFullOpen = true; // 允许用户自定义颜色
-                    cd.FullOpen = true; // 默认展开自定义颜色面板
-                    cd.AnyColor = true; // 允许选择任何颜色
-                    cd.SolidColorOnly = false; // 允许选择非纯色
-                    cd.ShowHelp = false; // 不显示帮助按钮
-                    
-                    if (cd.ShowDialog() == DialogResult.OK)
-                    {
-                        string hex = $"#{cd.Color.R:X2}{cd.Color.G:X2}{cd.Color.B:X2}";
-                        set(hex);
-                        btn.Text = hex;
-                        btn.BackColor = cd.Color; // 更新按钮背景色
-                        // 更新文字颜色
-                        var newBrightness = (cd.Color.R * 0.299 + cd.Color.G * 0.587 + cd.Color.B * 0.114);
-                        btn.ForeColor = newBrightness > 127 ? Color.Black : Color.White;
-                        preview.SetTheme(_theme!);
-                    }
-                };
-
-                pageColors.Controls.Add(btn);
-
-                y += (int)(45 * dpiScale); // 增加垂直间距以适应更高的按钮
-                return btn;
-            }
-
-            var C = _theme.Color;
-
-            AddColor("背景色 / Background", () => C.Background, v => C.Background = v);
-            AddColor("组背景 / GroupBackground", () => C.GroupBackground, v => C.GroupBackground = v);
-
-            AddColor("标题字体 / TextTitle", () => C.TextTitle, v => C.TextTitle = v);
-            AddColor("组标题字体 / TextGroup", () => C.TextGroup, v => C.TextGroup = v);
-            AddColor("普通字体 / TextPrimary", () => C.TextPrimary, v => C.TextPrimary = v);
-
-            AddColor("安全值颜色 / ValueSafe", () => C.ValueSafe, v => C.ValueSafe = v);    
-            AddColor("警告值颜色 / ValueWarn", () => C.ValueWarn, v => C.ValueWarn = v);
-            AddColor("严重值颜色 / ValueCrit", () => C.ValueCrit, v => C.ValueCrit = v);
-
-            AddColor("进度条背景 / BarBackground", () => C.BarBackground, v => C.BarBackground = v);
-            AddColor("进度条低位 / BarLow", () => C.BarLow, v => C.BarLow = v);
-            AddColor("进度条中位 / BarMid", () => C.BarMid, v => C.BarMid = v);
-            AddColor("进度条高位 / BarHigh", () => C.BarHigh, v => C.BarHigh = v);  
-
-            AddSaveButton(pageColors);
+            MessageBox.Show(this, LanguageManager.T("Editor.RenameProtected"), Text);
+            return;
         }
-
-        // ============================================================
-        // 通用保存按钮
-        // ============================================================
-        private void AddSaveButton(Panel page)
+        if (!copy && !ConfirmDiscard()) return;
+        string? name = LiteNamePrompt.Ask(this, LanguageManager.T("Editor.ThemeName"), rename ? _name : "");
+        if (name == null) return;
+        if (name == _name) return;
+        if (name.Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.EndsWith('.') ||
+            ThemeFileService.ListThemes().Contains(name, StringComparer.OrdinalIgnoreCase))
         {
-            float dpiScale = GetDpiScale();
-            
-            var btn = new Button
-            {
-                Text = "保存主题 / Save Theme",
-                Width = (int)(200 * dpiScale),
-                Height = (int)(40 * dpiScale),
-                Anchor = AnchorStyles.Bottom | AnchorStyles.Left,
-                Location = new Point((int)(10 * dpiScale), 0) // 初始位置设为顶部，让Anchor属性自动处理到底部的定位
-            };
-
-            // 为了确保按钮在面板加载完成后正确定位到底部，添加Layout事件处理
-            page.Layout += (sender, e) => {
-                if (page.Controls.Contains(btn))
-                {
-                    btn.Top = page.ClientSize.Height - (int)(80 * dpiScale); // 增加底部间距，应用DPI缩放
-                }
-            };
-
-            btn.Click += (_, __) => SaveCurrentTheme();
-            page.Controls.Add(btn);
+            MessageBox.Show(this, LanguageManager.T("Editor.InvalidName"), Text);
+            return;
         }
-
-        private void SaveCurrentTheme()
+        if (rename)
         {
-            if (_theme == null) return;
-
-            try
-            {
-                ThemeFileService.SaveTheme(_currentThemeName, _theme);
-
-                // 刷新主界面菜单的主题列表
-                RefreshMainFormThemeMenu();
-
-                // 合并保存成功和是否应用主题的弹窗
-                var result = MessageBox.Show("主题已保存 / Saved Theme: " + _currentThemeName +
-                    "\n\n是否立即应用此主题？\nApply this theme now?",
-                    "保存成功 / Save Success",
-                    MessageBoxButtons.YesNo,
-                    MessageBoxIcon.Question);
-
-                if (result == DialogResult.Yes)
-                {
-                    ApplyCurrentThemeToMainForm();
-                    RefreshMainFormThemeMenu();
-                }
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show("保存失败 / Save Failed:\n" + ex.Message,
-                    "错误 / Error",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Error);
-            }
+            ThemeFileService.RenameTheme(_name, name);
+            if (_cfg.Skin == _name) _apply(name);
         }
+        else if (copy) ThemeFileService.SaveTheme(name, _theme);
+        else ThemeFileService.CreateTheme(name);
+        LoadTheme(name);
+    }
 
-        /// <summary>
-        /// 刷新主界面的主题菜单列表
-        /// </summary>
-        private void RefreshMainFormThemeMenu()
+    private void DeleteTheme()
+    {
+        if (_name == _cfg.Skin || _name == Settings.Load().Skin || ThemeManager.IsPreset(_name))
         {
-            // 查找主窗体实例
-            var mainForm = Application.OpenForms.OfType<MainForm>().FirstOrDefault();
-            if (mainForm != null)
-            {
-                // 调用主窗体的菜单重建方法
-                mainForm.RebuildMenus();
-            }
+            MessageBox.Show(this, LanguageManager.T("Editor.DeleteProtected"), Text);
+            return;
         }
+        if (MessageBox.Show(this, string.Format(LanguageManager.T("Editor.DeleteTheme"), _name), Text, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+        ThemeFileService.DeleteTheme(_name);
+        LoadTheme(_cfg.Skin);
+    }
 
-        /// <summary>
-        /// 应用当前主题到主窗体
-        /// </summary>
-        private void ApplyCurrentThemeToMainForm()
-        {
-            // 查找主窗体实例
-            var mainForm = Application.OpenForms.OfType<MainForm>().FirstOrDefault();
-            if (mainForm != null)
-            {
-                // 获取主窗体的UIController
-                var uiControllerField = typeof(MainForm).GetField("_ui",
-                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-                var settingsField = typeof(MainForm).GetField("_cfg",
-                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-
-                if (uiControllerField != null && settingsField != null)
-                {
-                    var uiController = uiControllerField.GetValue(mainForm) as UIController;
-                    var settings = settingsField.GetValue(mainForm) as Settings;
-
-                    if (uiController != null && settings != null)
-                    {
-                        // 更新设置中的主题名称
-                        settings.Skin = _currentThemeName;
-                        settings.Save();
-
-                        // 应用新主题
-                        uiController.ApplyTheme(_currentThemeName);
-
-                    }
-                }
-            }
-        }
-
-
-        // ============================================================
-        // 左侧菜单功能：新建、复制、重命名、删除
-        // ============================================================
-        private void CmdNewTheme()
-        {
-            string name = InputBox("输入新主题名称 / New Theme Name:");
-            if (string.IsNullOrWhiteSpace(name)) return;
-
-            try
-            {
-                ThemeFileService.CreateTheme(name);
-                LoadThemeList();
-                lstThemes.SelectedItem = name;
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(ex.Message);
-            }
-        }
-
-        private void CmdRenameTheme()
-        {
-            if (_currentThemeName == "") return;
-
-            string name = InputBox("输入新的主题名称 / Rename Theme Name:", _currentThemeName);
-            if (string.IsNullOrWhiteSpace(name)) return;
-
-            try
-            {
-                ThemeFileService.RenameTheme(_currentThemeName, name);
-                LoadThemeList();
-                lstThemes.SelectedItem = name;
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(ex.Message);
-            }
-        }
-
-        private void CmdCopyTheme()
-        {
-            if (_currentThemeName == "") return;
-
-            string name = InputBox("复制的主题名称 / Copy Theme Name:", _currentThemeName + "_copy");
-            if (string.IsNullOrWhiteSpace(name)) return;
-
-            try
-            {
-                ThemeFileService.DuplicateTheme(_currentThemeName, name);
-                LoadThemeList();
-                lstThemes.SelectedItem = name;
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(ex.Message);
-            }
-        }
-
-        private void CmdDeleteTheme()
-        {
-            if (_currentThemeName == "") return;
-
-            if (MessageBox.Show($"确定删除主题 / Delete Theme: {_currentThemeName}？", "提示 / Confirm:",
-                MessageBoxButtons.YesNo) != DialogResult.Yes)
-                return;
-
-            try
-            {
-                ThemeFileService.DeleteTheme(_currentThemeName);
-                LoadThemeList();
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(ex.Message);
-            }
-        }
-
-        // ============================================================
-        // 简易输入框
-        // ============================================================
-        private string InputBox(string title, string defaultText = "")
-        {
-            float dpiScale = GetDpiScale();
-            
-            Form f = new Form
-            {
-                Text = title,
-                Width = (int)(400 * dpiScale),
-                Height = (int)(150 * dpiScale),
-                StartPosition = FormStartPosition.CenterParent
-            };
-
-            TextBox tb = new TextBox
-            {
-                Left = (int)(20 * dpiScale),
-                Top = (int)(20 * dpiScale),
-                Width = (int)(340 * dpiScale),
-                Text = defaultText
-            };
-
-            Button ok = new Button
-            {
-                Text = "确定 / OK",
-                Left = (int)(80 * dpiScale),
-                Top = (int)(60 * dpiScale),
-                Width = (int)(100 * dpiScale),
-                Height = (int)(30 * dpiScale) // 添加DPI缩放的高度
-            };
-            ok.Click += (_, __) => { f.DialogResult = DialogResult.OK; f.Close(); };
-
-            Button cancel = new Button
-            {
-                Text = "取消 / Cancel",
-                Left = (int)(180 * dpiScale),
-                Top = (int)(60 * dpiScale),
-                Width = (int)(100 * dpiScale),
-                Height = (int)(30 * dpiScale) // 添加DPI缩放的高度
-            };
-            cancel.Click += (_, __) => { f.DialogResult = DialogResult.Cancel; f.Close(); };
-
-            f.Controls.Add(tb);
-            f.Controls.Add(ok);
-            f.Controls.Add(cancel);
-
-            return f.ShowDialog() == DialogResult.OK ? tb.Text : "";
-        }
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _theme.DisposeFonts();
+        base.Dispose(disposing);
     }
 }

@@ -4,9 +4,9 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Linq;
 using System.Windows.Forms;
-using LiteMonitor.src.Core;
+using SlimMonitor.src.Core;
 
-namespace LiteMonitor.src.UI.Helpers
+namespace SlimMonitor.src.UI.Helpers
 {
     /// <summary>
     /// 一个轻量级、无闪烁、高性能的自定义悬浮提示窗体
@@ -276,22 +276,11 @@ namespace LiteMonitor.src.UI.Helpers
                 // 绘制组内项目
                 foreach (var item in group.Items)
                 {
-                    // A. Label (左对齐) - 占左半边 (减去 Padding)
-                    string label = item.Label;
-                    if (string.IsNullOrEmpty(label)) label = item.Key;
-                    
-                    var rectLabel = new Rectangle(paddingX, currentY, Width - paddingX * 2, rowHeight);
-
-                    TextRenderer.DrawText(g, label, smallFont, rectLabel, labelColor, 
-                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
-
-                    // B. Value (右对齐) - 占右半边 (复用同一个 Rect，靠右对齐即可)
-                    string valText = item.GetFormattedText(false); 
-                    Color valColor = item.GetTextColor(_theme);
-                    
-                    TextRenderer.DrawText(g, valText, smallFont, rectLabel, valColor,
-                        TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
-
+                    var label = item.BoundConfig.TaskbarLabel;
+                    if (string.IsNullOrWhiteSpace(label)) label = item.BoundConfig.DefaultLabel;
+                    string value = item.GetFormattedText(true);
+                    var bounds = new Rectangle(paddingX, currentY, Width - paddingX * 2, rowHeight);
+                    HorizontalRenderer.DrawPair(g, bounds, label, value, smallFont, smallFont, labelColor, item.GetTextColor(_theme));
                     currentY += rowHeight;
                 }
             }

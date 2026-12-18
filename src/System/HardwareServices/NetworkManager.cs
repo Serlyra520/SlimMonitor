@@ -5,12 +5,12 @@ using System.Linq;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using LibreHardwareMonitor.Hardware;
-using LiteMonitor.src.Core;
+using SlimMonitor.src.Core;
 using Debug = System.Diagnostics.Debug;
 
-namespace LiteMonitor.src.SystemServices
+namespace SlimMonitor.src.SystemServices
 {
-    public class NetworkManager
+    public class NetworkManager : IDisposable
     {
         // ★★★ [修复] 状态隔离：每个硬件拥有独立的网络状态，不再全局共享 ★★★
         private class NetworkState
@@ -37,17 +37,22 @@ namespace LiteMonitor.src.SystemServices
         // ★★★ 依赖注入：性能计数器 (用于获取 SMB 流量) ★★★
         private readonly PerformanceCounterManager _perfManager;
 
-        public NetworkManager(PerformanceCounterManager perfManager = null)
+        public NetworkManager(PerformanceCounterManager perfManager)
         {
-            // 允许为空 (为了兼容性)，如果为空则内部功能自动禁用
-            _perfManager = perfManager ?? new PerformanceCounterManager(); 
-            
-            // [Fix #287] 监听网络地址变更事件，强制刷新 IP 和 网卡缓存
-            // 当用户切换 WIFI 或插拔网线时，IP地址和网卡实例都会失效，必须重置
-            NetworkChange.NetworkAddressChanged += (s, e) => {
-                _staticIPCache = null; 
-                _shouldResetAdapters = true;
-            };
+            _perfManager = perfManager;
+            NetworkChange.NetworkAddressChanged += AddressChanged;
+        }
+
+        private void AddressChanged(object? sender, EventArgs e)
+        {
+            _staticIPCache = "";
+            _shouldResetAdapters = true;
+        }
+
+        public void Dispose()
+        {
+            NetworkChange.NetworkAddressChanged -= AddressChanged;
+            ClearCache();
         }
 
         public void ClearCache()
@@ -59,8 +64,18 @@ namespace LiteMonitor.src.SystemServices
         // ===========================================================
         // 更新逻辑 (原 UpdateAll 中的部分)
         // ===========================================================
-        public void ProcessUpdate(IHardware hw, Settings cfg, double timeDelta, bool isSlowScanTick)
+        public void ProcessUpdate(IHardware hw, Settings cfg, double timeDelta, bool isSlowScanTick, bool alreadyUpdated = false)
         {
+            // 适配器切换由采样线程处理，关闭 IP 看板后仍能重新绑定网卡。
+            if (_shouldResetAdapters)
+            {
+                _shouldResetAdapters = false;
+                foreach (var state in _netStates.Values)
+                {
+                    state.NativeAdapter = null;
+                    state.LastMatchAttempt = DateTime.MinValue;
+                }
+            }
             bool isTarget = (_cachedNetHw != null && hw == _cachedNetHw) ||
                             (hw.Name == cfg.LastAutoNetwork) ||
                             (hw.Name == cfg.PreferredNetwork);
@@ -69,7 +84,7 @@ namespace LiteMonitor.src.SystemServices
 
             if (isTarget)
             {
-                hw.Update();
+                if (!alreadyUpdated) hw.Update();
                 AccumulateTraffic(hw, cfg, timeDelta);
             }
             else if (isStartupPhase || IsVirtualNetwork(hw.Name))
@@ -78,32 +93,13 @@ namespace LiteMonitor.src.SystemServices
             }
             else if (isSlowScanTick)
             {
-                hw.Update();
+                if (!alreadyUpdated) hw.Update();
             }
         }
 
         // [新增] 获取当前 IP (带 10秒 缓存)
         public string GetCurrentIP()
         {
-            // [Fix #287] 如果网络发生了变更，强制重置所有网卡状态
-            // 这会迫使 MatchNativeNetworkAdapter 重新寻找最新的 NetworkInterface 实例 (获取正确的新IP)
-            if (_shouldResetAdapters)
-            {
-                try
-                {
-                    foreach (var state in _netStates.Values)
-                    {
-                        state.NativeAdapter = null;
-                        state.LastMatchAttempt = DateTime.MinValue; // 允许立即重新匹配
-                    }
-                    _shouldResetAdapters = false;
-                }
-                catch 
-                { 
-                    // 忽略并发修改异常，保留标志位下次重试
-                }
-            }
-
             // 1. 缓存保护：只有当缓存了【有效IP】且距离上次检查不到 30 秒时，才直接返回
             // 关键修改：如果 _staticIPCache 是空的，忽略时间限制，强制重试
             if (!string.IsNullOrEmpty(_staticIPCache) && (DateTime.Now - _lastIPCheckTime).TotalSeconds < 30)

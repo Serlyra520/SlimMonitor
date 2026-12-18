@@ -1,182 +1,84 @@
-[English](./README.en.md)
+<p align="center">
+  <img src="resources/screenshots/header.svg" alt="SlimMonitor — Windows hardware monitor" width="100%">
+</p>
 
-# <img src="./resources/screenshots/logo.png"  width="28" style="vertical-align: middle; margin-top: -4px;" /> LiteMonitor
-一款轻量、可定制的开源桌面硬件监控软件 — 实时监测 CPU、GPU、内存、磁盘、网络等系统性能。
+<p align="center">
+  <strong>简体中文</strong>　｜　<a href="README.en.md">English</a>　｜　<a href="https://github.com/Serlyra520/SlimMonitor/releases/latest">下载最新版</a>　｜　<a href="docs/metrics.md">指标指南</a>　｜　<a href="https://github.com/Serlyra520/SlimMonitor/issues">反馈问题</a>
+</p>
 
-A lightweight and customizable desktop hardware monitoring tool — real-time monitoring of system performance such as CPU, GPU, memory, disk, and network.
+**SlimMonitor** 是一款轻量的 Windows 桌面与任务栏硬件监控工具。把温度、功耗和帧率放到屏幕一角，按 **Ctrl + F1** 随时隐藏或显示。想知道游戏在哪一刻掉帧，可以打开监控日志，回看帧率、负载和温度的变化。
 
-支持横/竖屏/任务栏/网页显示、主题切换、多语言、透明度显示、三色报警等，界面简洁且高度可配置 。
-> 🟢 **立即下载最新版本：** [📦 GitHub Releases → LiteMonitor 最新版](https://github.com/Diorser/LiteMonitor/releases/latest)    /  [⏬国内镜像网站下载](https://litemonitor.cn/)    
+![同一套监控布局在浅色、深色和混合背景下的效果，使用示例数据](resources/screenshots/smart-style.png)
 
-> 🟢 已支持【内存清理】和【自定义插件】功能，详见：[插件开发指南（无需编程）](./resources/plugins/PLUGIN_DEV_GUIDE.md#🔌-plugin-system)
+## 下载与安装
 
+支持 **Windows 10 / 11 x64**，安装和运行需要管理员权限。首次使用推荐轻量安装版。
 
-![LiteMonitor 主界面](./resources/screenshots/overview.png)
+| 下载 | 适合场景 | 运行时 |
+| --- | --- | --- |
+| [轻量安装版](https://github.com/Serlyra520/SlimMonitor/releases/latest/download/SlimMonitor-Setup-x64.exe) | 日常使用、从旧安装版升级 | 安装时检查 .NET 8 桌面运行时 |
+| [离线安装版](https://github.com/Serlyra520/SlimMonitor/releases/latest/download/SlimMonitor-Setup-Offline-x64.exe) | 离线电脑或不方便单独安装运行时 | 已内置 |
+| [便携版](https://github.com/Serlyra520/SlimMonitor/releases/latest/download/SlimMonitor-win-x64.zip) | 解压到可写目录，运行 `SlimMonitor.exe` | 需要 [.NET 8 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/8.0) |
 
-###  🟢 横条模式 / 任务栏显示模式
-![LiteMonitor 横屏/任务栏显示](./resources/screenshots/overview3.png)
+> [!IMPORTANT]
+> **从 LiteMonitor 升级**　先导出需要保留的监控日志，再从托盘退出旧版。已有本项目早期 LiteMonitor 安装版的用户可直接运行新版安装包，无需先卸载。首次启动会复制旧设置、自定义主题和历史数据文件，原件保留。请启动一次 SlimMonitor 以完成开机启动迁移。[查看兼容范围和便携版迁移方法](docs/install.md)
 
+## 让监控适应桌面
 
-# 🖥️ 系统监控功能
+<table>
+<tr>
+<td width="48%"><img src="resources/screenshots/automatic.png" alt="双列自动布局示例"></td>
+<td>
 
-| 分类 | 监控指标 |
-|------|-----------|
-| 💻 **处理器（CPU）**  | 实时监测 CPU 使用率、温度、频率、功耗、风扇、水冷等数据。 |
-| 🎮 **显卡（GPU）**  | 展示 GPU 使用率、核心温度、显存、频率、功耗 风扇，兼容 NVIDIA / AMD / Intel 显卡。 |
-| 💾 **主机（HOST）** | 显示系统内存占用、FPS刷新率、磁盘温度、主板温度、机箱风扇等，清晰了解电脑综合情况。 |
-| 🔋 **电池（Battery）** | 监测电池状态（充电状态、电量、功耗、电流、电压等）。 |
-| 📀 **磁盘（Disk）**   | 监控磁盘读取与写入速度（KB/s、MB/s），帮助分析存储 I/O 活跃情况。支持自动/手动选择磁盘。 |
-| 🌐 **网络（Network）** | 实时显示上传与下载速度（KB/s、MB/s），提供轻量级网络流量监控。支持自动/手动选择网卡。 |
-| 📈 **流量统计（Traffic）** | 统计每日上传与下载流量，帮助分析网络使用习惯。 |
-| 🔌 **插件系统（Plugin）** | 支持监控天气、股票、加密货币、代理延迟、汇率等，支持自定义插件，扩展监控项与功能。 |
-| 🔧 **硬件传感器（Sensors）** | 硬件详情面板可以查看和监控所有系统硬件传感器数据。 |
+**自动布局**　纵向按设备分组，横向支持单行或双行。窗口宽度变化时自动换行。
 
+**自由布局**　拖动指标，调整大小、样式和位置，保存多套布局。
 
+**任务栏**　单独设置名称、单位和顺序，桌面浮窗可以保持另一套配置。
 
-> 💡 LiteMonitor 持续完善中，如需更多监控项或功能支持，欢迎在 [GitHub Issues](https://github.com/Diorser/LiteMonitor/issues) 中反馈建议！
+</td>
+</tr>
+</table>
 
----
+右键浮窗、任务栏监控区或托盘图标打开菜单。进入 **设置面板 → 监控浮窗**，可以修改快捷键、开启鼠标穿透或边缘吸附。智能调整样式会根据背景调整配色、字号、缩放和透明度，不保存屏幕图像。关闭后可手动调整主题。
 
-###  🟢 网络测速功能 
-![LiteMonitor 网速测试](./resources/screenshots/overview4.png)  👉 ![LiteMonitor 菜单](./resources/screenshots/overview5.jpg)
+[横向布局](resources/screenshots/horizontal.png)　[自由画布](resources/screenshots/canvas.png)　[八款主题](resources/screenshots/themes.png)　[主题编辑器](resources/screenshots/designer.png)
 
+## 选取指标，回看变化
 
-###  🟢 监控历史
-![LiteMonitor 监控历史](./resources/screenshots/overview9.png)
+在 **设置面板 → 监控项 → 指标库** 中添加指标。只想看数字时，在名称或单位栏输入一个空格，清空输入框可恢复默认值。
 
-###  🟢 历史流量统计
-![LiteMonitor 主题编辑器](./resources/screenshots/overview7.png)
+| 类别 | 常用指标 |
+| --- | --- |
+| 处理器与显卡 | 使用率、温度、频率、功耗、显存、风扇转速 |
+| 游戏 | 实时 FPS、帧时间、1% Low、0.1% Low |
+| 内存与存储 | 内存占用、提交量、磁盘活动时间、读写速度、剩余空间 |
+| 网络与进程 | 上传、下载、延迟、丢包率、指定进程的资源占用 |
+| 设备传感器 | 主板温度、水泵、电池健康度及硬件提供的其他读数 |
 
-###  🟢 网页版监控
-![LiteMonitor 网页版监控](./resources/screenshots/web.png)
- 
----
+帧率通过 Windows 图形事件采集。多个应用同时渲染时，优先显示持续渲染的前台应用。部分 CPU 温度需要 PawnIO，在 **硬件与系统** 查看驱动状态，安装后重启 SlimMonitor。[读取条件与统计口径](docs/metrics.md)
 
-# 产品功能
+![监控日志中的 CPU 与 GPU 使用率对比，使用示例数据](resources/screenshots/log.png)
 
-| 功能 | 说明 |
-|---|---|
-| 🎨 自定义主题 | 通过 JSON 定义颜色、字体、间距、圆角等，主题可扩展与复用。主题系统 v2 更易维护。 |
-| 🟥🟨🟩 **三色报警** | 监控项根据阈值自动切换进度条/数值颜色，支持自定义颜色与网络/磁盘独立阈值。 |
-| 🌍 多语言界面 | 内置多语言，所有菜单/短标签/监控项即时国际化。 |
-| 📊 监控项显示管理 | 按需显示或隐藏 CPU、GPU、VRAM、内存、磁盘、网络等模块。 |
-| 🧮 **横屏模式** | 全新横条布局，支持每列独立宽度、单位智能格式化、两行显示、自动计算面板宽度。 |
-| 📏 面板宽度调整 | 即时调整面板宽度，布局自动重排。 |
-| 🔠 **UI 缩放** | 自适应 DPI + 用户自定义缩放，界面与字体完美比例缩放。 |
-| 🎞️ **动画平滑** | 数值更新支持平滑动画，降低突变带来的跳动感，可自行调节速度。 |
-| 🪟 窗口与界面 | 圆角显示、透明度调节、阴影、高质量字体渲染，视觉干净优雅。 |
-| 🧭 靠边自动隐藏 | 靠屏幕边缘自动收起，靠近边缘自动弹出，支持多屏幕正确判断。 |
-| 🧲 **限制拖出屏幕** | 选项开启后，窗口不可拖出屏幕可视区域。 |
-| 👆 鼠标穿透模式 | 启用后，窗口不拦截鼠标事件，可直接操作背后应用。 |
-| 🎨 UI 与主题即时切换 | 切换主题/语言后界面即时刷新，无需重启。 |
-| 🔍 数值智能格式化 | 自动格式化单位与小数位，横屏模式支持智能“/s”去除、>=100 自动取整等。 |
-| 🔄 自动更新检测 | 启动时静默检查新版本，手动检查时展示弹窗。支持国内与 GitHub 双源。 |
-| 🚀 开机自启 | 通过计划任务方式实现管理员级别自启动。 |
-| 📂 配置文件存储 | 所有设置实时写入 `settings.json`，支持迁移与备份。 |
+**右键 → 监控日志 → 开始记录**。选择指标和时间范围，可叠加同单位的第二条曲线。点击曲线固定时间点，用左右方向键逐点查看。日志默认关闭，开启后只保留本次运行的内存记录。**退出前手动导出 CSV 或 LOG**，关闭日志窗口仍会继续记录。
 
----
+<details>
+<summary>查看设置面板、指标库和更新入口</summary>
 
-## 📦 安装与使用
+![监控浮窗设置](resources/screenshots/settings.png)
+![指标库](resources/screenshots/library.png)
+![硬件与系统](resources/screenshots/system.png)
 
-1. 前往 [Releases 页面](https://github.com/Diorser/LiteMonitor/releases) 下载最新版压缩包  
-2. 解压后运行 `LiteMonitor.exe`  
-3. 程序会自动根据系统语言加载对应语言文件
+</details>
 
----
+## 版本更新
 
-## 🎨 主题系统
+默认每天自动检查一次本仓库的正式发布版。可在 **设置面板 → 硬件与系统** 关闭检查，或在 **关于 SlimMonitor** 中手动检查。发现新版后点击提示前往 GitHub，选择安装包自行更新。程序不会自动下载或运行安装包。
 
-主题文件位于 `/themes/` 目录。
+## 作者与许可
 
-示例：
-```json
-{
-  "name": "DarkFlat_Classic",
-  "layout": { "rowHeight": 40, "cornerRadius": 10 },
-  "color": {
-    "background": "#202225",
-    "textPrimary": "#EAEAEA",
-    "barLow": "#00C853"
-  }
-}
-```
+由 [Serlyra](https://github.com/Serlyra520) 开发维护，基于 [Diorser 的 LiteMonitor](https://github.com/Diorser/LiteMonitor) 分叉。感谢原作者及上游贡献者。
 
-> ✨ 主题系统 v2 新特点：  
-> - 布局字段更精简、统一  
-> - 字体与布局分别独立缩放  
-> - 所有布局由 Theme.Scale 自动处理  
-> - 更容易构建自己的主题模板  
+[构建指南](docs/build.md)　[MIT License](LICENSE)　[第三方组件与许可](resources/licenses/Components.txt)　[Manrope 字体许可](resources/licenses/Manrope.txt)
 
----
-
-## ⚙️ 设置文件（settings.json）
-
-| 字段 | 说明 |
-|------|------|
-| `Skin` | 当前主题名称 |
-| `PanelWidth` | 面板宽度（支持横竖屏两种模式） |
-| `UIScale` | 用户界面缩放倍率 |
-| `Opacity` | 透明度（0.1 ~ 1.0） |
-| `Language` | 当前语言（自动检测或手动切换） |
-| `TopMost` | 是否置顶窗口 |
-| `AutoStart` | 是否开机启动 |
-| `AutoHide` | 是否启用靠边自动隐藏 |
-| `ClampToScreen` | 拖动后限制窗口在屏幕内 |
-| `ClickThrough` | 是否启用鼠标穿透 |
-| `RefreshMs` | 刷新间隔（支持完整预设） |
-| `AnimationSpeed` | 数值平滑动画速度 |
-| `HorizontalMode` | 横屏/竖屏显示模式 |
-| `PreferredNetwork` | 手动选择网卡（空=自动） |
-| `PreferredDisk` | 手动选择磁盘（空=自动） |
-| `Enabled` | 各监控项开关（CPU/GPU/MEM/NET/DISK） |
-
----
-
-## 🧩 架构概览
-
-| 文件 | 功能 |
-|------|------|
-| `MainForm_Transparent.cs` | 主窗体、拖拽、菜单托盘、自动隐藏、透明度、位置保存 |
-| `UIController.cs` | 主题加载、DPI/UIScale 缩放、布局重构、渲染入口、定时刷新 |
-| `UIRenderer.cs` | 竖屏渲染器（组块、进度条、标题渲染） |
-| `HorizontalRenderer.cs` | 横屏渲染器（两行布局、智能标签与数值） |
-| `UILayout.cs` | 竖屏动态布局计算 |
-| `HorizontalLayout.cs` | 横屏列宽计算、面板总宽度计算 |
-| `ThemeManager.cs` | 主题加载、颜色解析、字体构建 |
-| `LanguageManager.cs` | 多语言加载、扁平化 Key 访问 |
-| `HardwareMonitor.cs` | 采集 CPU/GPU/MEM/NET/DISK 信息；自动/手动设备选择 |
-| `AutoStart.cs` | 管理计划任务，实现开机自启 |
-| `UpdateChecker.cs` | GitHub + 国内双源版本检测 |
-| `AboutForm.cs` | 关于窗口 |
-
----
-
-## 🛠️ 编译说明
-
-### 环境要求
-- Windows 10 / 11  
-- .NET 8 SDK  
-- Visual Studio 2022 或 Rider
-
-### 编译命令
-```bash
-git clone https://github.com/Diorser/LiteMonitor.git
-cd LiteMonitor
-dotnet build -c Release
-```
-
-输出文件：
-```
-/bin/Release/net8.0-windows/LiteMonitor.exe
-```
-
----
-
-## 📄 开源协议
-本项目基于 **MIT License** 开源，可自由使用、修改与分发。
-
----
-
-## 📬 联系方式
-**作者**：Diorser  
-**项目主页**：[https://github.com/Diorser/LiteMonitor](https://github.com/Diorser/LiteMonitor)
+© 2026 Serlyra / SlimMonitor　　© 2025 Diorser / LiteMonitor Project

@@ -2,12 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
-using LiteMonitor.src.Core;
-using LiteMonitor.src.Core.Actions;
-using LiteMonitor.src.UI.Controls;
-using LiteMonitor.src.UI.SettingsPage;
+using SlimMonitor.src.Core;
+using SlimMonitor.src.Core.Actions;
+using SlimMonitor.src.UI.Controls;
+using SlimMonitor.src.UI.SettingsPage;
 
-namespace LiteMonitor.src.UI
+namespace SlimMonitor.src.UI
 {
     public class SettingsForm : Form
     {
@@ -16,37 +16,19 @@ namespace LiteMonitor.src.UI
         private UIController _ui;
         private MainForm _mainForm;
         
-        private FlowLayoutPanel _pnlNavContainer; 
-        private BufferedPanel _pnlContent; // 使用现有的 BufferedPanel
+        private readonly Panel _settingsView = new() { Dock = DockStyle.Fill };
+        private MetricPicker? _picker;
+        private readonly Label _heading = new();
+        private Control? _presetBar;
+        private LiteButton _library = null!;
+        private FlowLayoutPanel _pnlNavContainer = null!;
+        private BufferedPanel _pnlContent = null!;
         
         // 缓存所有页面实例
-        private Dictionary<string, SettingsPageBase> _pages = new Dictionary<string, SettingsPageBase>();
+        private readonly Dictionary<string, Lazy<SettingsPageBase>> _pages = new();
         private string _currentKey = "";
 
-        // 恢复 WS_EX_COMPOSITED 以防止闪烁，同时配合页面卸载机制解决卡顿
-        protected override CreateParams CreateParams
-        {
-            get
-            {
-                CreateParams cp = base.CreateParams;
-                cp.ExStyle |= 0x02000000; // WS_EX_COMPOSITED
-                return cp;
-            }
-        }
-
-        protected override void OnResizeBegin(EventArgs e)
-        {
-            this.SuspendLayout();
-            base.OnResizeBegin(e);
-        }
-
-        protected override void OnResizeEnd(EventArgs e)
-        {
-            base.OnResizeEnd(e);
-            this.ResumeLayout(true);
-        }
-
-        public SettingsForm(Settings cfg, UIController ui, MainForm mainForm)
+        public SettingsForm(Settings cfg, UIController ui, MainForm mainForm, string? initialPage = null)
         { 
             _cfg = cfg; 
             _ui = ui; 
@@ -57,54 +39,65 @@ namespace LiteMonitor.src.UI
             
             InitializeComponent(); 
             
-            // ★★★ 关键点 1：构造时就初始化所有页面 ★★★
-            InitPages(); 
+            InitPages();
+            SwitchPage(initialPage != null && _pages.ContainsKey(initialPage) ? initialPage : "MainPanel");
         }
 
         private void InitializeComponent()
         {
             UIUtils.ScaleFactor = this.DeviceDpi / 96f;
 
-            this.Size = new Size(UIUtils.S(820), UIUtils.S(680));
-            this.FormBorderStyle = FormBorderStyle.FixedDialog;
-            this.MaximizeBox = false;
-            this.MinimizeBox = true;
-            this.StartPosition = FormStartPosition.CenterScreen;
-            this.Text = LanguageManager.T("Menu.SettingsPanel");
-            this.Font = new Font("Microsoft YaHei UI", 9F);
-            this.BackColor = UIColors.MainBg;
-            this.ShowInTaskbar = true;
+            var screen = Screen.FromPoint(Cursor.Position).WorkingArea;
+            UIFonts.ScreenFactor = Helpers.AdaptiveAppearance.TextFactor(screen, UIUtils.ScaleFactor);
+            _library = new LiteButton(LanguageManager.T("Extra.Library"));
+            DoubleBuffered = true;
+            Text = LanguageManager.T("Menu.SettingsPanel");
+            Icon = Properties.Resources.AppIcon;
+            StartPosition = FormStartPosition.CenterScreen;
+            Font = UIFonts.Regular(9);
+            ForeColor = UIColors.TextMain;
+            BackColor = UIColors.MainBg;
+            MinimumSize = UIUtils.S(new Size(864, 550));
+            Size = UIUtils.S(new Size(942, 700));
+            Size = new Size(Math.Min(Width, screen.Width), Math.Min(Height, screen.Height));
 
-            // 侧边栏
-            var pnlSidebar = new Panel { Dock = DockStyle.Left, Width = UIUtils.S(160), BackColor = UIColors.SidebarBg };
-            
-            _pnlNavContainer = new FlowLayoutPanel 
-            { 
-                Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, 
-                Padding = UIUtils.S(new Padding(0, 20, 0, 0)), BackColor = UIColors.SidebarBg
+            var side = new Panel { Dock = DockStyle.Left, Width = UIUtils.S(180), BackColor = UIColors.SidebarBg };
+            var logo = new Panel { Dock = DockStyle.Top, Height = UIUtils.S(84) };
+            logo.Controls.Add(new BrandMark { Location = new Point(UIUtils.S(18),UIUtils.S(24)), Size = UIUtils.S(new Size(34,34)) });
+            logo.Controls.Add(new Label { Text = "SlimMonitor", Font = UIFonts.For("SlimMonitor", 11, FontStyle.Bold),
+                AutoSize = true, Location = new Point(UIUtils.S(58), UIUtils.S(28)) });
+            _pnlNavContainer = new FlowLayoutPanel {
+                Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true
             };
-            
-            var line = new Panel { Dock = DockStyle.Right, Width = 1, BackColor = UIColors.Border };
-            pnlSidebar.Controls.Add(_pnlNavContainer);
-            pnlSidebar.Controls.Add(line);
-            this.Controls.Add(pnlSidebar);
+            side.Controls.Add(_pnlNavContainer);
+            side.Controls.Add(logo);
 
-            // 底部按钮
-            var pnlBottom = new Panel { Dock = DockStyle.Bottom, Height = UIUtils.S(60), BackColor = UIColors.MainBg };
-            pnlBottom.Paint += (s, e) => e.Graphics.DrawLine(new Pen(UIColors.Border), 0, 0, Width, 0);
-
-            var flowBtns = new FlowLayoutPanel 
-            { 
-                Dock = DockStyle.Right, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, 
-                Padding = UIUtils.S(new Padding(0, 14, 20, 0)), WrapContents = false, BackColor = Color.Transparent 
+            var body = new Panel { Dock = DockStyle.Fill };
+            _heading.Dock = DockStyle.Top;
+            _heading.Font = UIFonts.Bold(15);
+            _heading.TextAlign = ContentAlignment.MiddleLeft;
+            _heading.Height = UIUtils.S(66);
+            _heading.Padding = UIUtils.S(new Padding(22, 0, 0, 0));
+            _heading.Controls.Add(_library);
+            _library.Anchor = AnchorStyles.Right | AnchorStyles.Top;
+            _library.Location = new Point(_heading.Width - _library.Width - UIUtils.S(22), UIUtils.S(15));
+            _library.Click += (_, _) =>
+            {
+                var page = (MonitorPage)_pages["Monitor"].Value;
+                page.Save();
+                OpenLibrary(_library, page.AddMetrics);
             };
-            
+            var pnlBottom = new Panel { Dock = DockStyle.Bottom, Height = UIUtils.S(62) };
+            var flowBtns = new FlowLayoutPanel {
+                Dock = DockStyle.Right, AutoSize = true, FlowDirection = FlowDirection.RightToLeft,
+                Padding = UIUtils.S(new Padding(0, 10, 18, 0)), WrapContents = false
+            };
             var btnOk = new LiteButton(LanguageManager.T("Menu.OK"), true);
             var btnCancel = new LiteButton(LanguageManager.T("Menu.Cancel"), false);
             var btnApply = new LiteButton(LanguageManager.T("Menu.Apply"), false);
-            var btnReset = new LiteButton(LanguageManager.T("Menu.Reset"), false) { ForeColor = UIColors.TextWarn };
+            var btnReset = new LiteButton(LanguageManager.T("Menu.Reset"), false) { ForeColor = UIColors.TextSub, BackColor = UIColors.MainBg };
 
-            btnOk.Click += (s, e) => { ApplySettings(); this.DialogResult = DialogResult.OK; this.Close(); };
+            btnOk.Click += (s, e) => { if (!ApplySettings()) return; this.DialogResult = DialogResult.OK; this.Close(); };
             btnCancel.Click += (s, e) => { this.DialogResult = DialogResult.Cancel; this.Close(); };
             btnApply.Click += (s, e) => { ApplySettings(); };
             
@@ -123,17 +116,65 @@ namespace LiteMonitor.src.UI
                 }
             };
 
-            flowBtns.Controls.Add(btnOk); flowBtns.Controls.Add(btnCancel); flowBtns.Controls.Add(btnApply); flowBtns.Controls.Add(btnReset);
+            AcceptButton = btnOk;
+            CancelButton = btnCancel;
+            btnReset.Location = new Point(UIUtils.S(22), UIUtils.S(12));
+            btnReset.AutoSize = false;
+            flowBtns.Controls.AddRange([btnOk, btnCancel, btnApply]);
+            pnlBottom.Controls.Add(btnReset);
             pnlBottom.Controls.Add(flowBtns);
-            this.Controls.Add(pnlBottom);
+            _pnlContent = new BufferedPanel { Dock = DockStyle.Fill };
+            body.Controls.Add(_pnlContent);
+            body.Controls.Add(pnlBottom);
+            body.Controls.Add(_heading);
+            _settingsView.Controls.Add(body);
+            _settingsView.Controls.Add(side);
+            Controls.Add(_settingsView);
+        }
 
-            // 内容区 - 使用 LiteUI.cs 中定义的 BufferedPanel
-            _pnlContent = new BufferedPanel { Dock = DockStyle.Fill, Padding = new Padding(0) };
-            this.Controls.Add(_pnlContent);
-            
-            pnlSidebar.BringToFront(); 
-            pnlBottom.SendToBack(); 
-            _pnlContent.BringToFront();
+        // 指标库与设置共用顶层窗口，避免置顶浮窗、任务栏和多屏环境中出现不可见的模态窗口。
+        internal void OpenLibrary(Control origin, Action<ExtraMetric[]> add)
+        {
+            if (_picker != null) return;
+            var picker = new MetricPicker();
+            var accept = AcceptButton;
+            var cancel = CancelButton;
+            picker.Finished += selected =>
+            {
+                _picker = null;
+                picker.Dispose();
+                _settingsView.Visible = true;
+                AcceptButton = accept;
+                CancelButton = cancel;
+                if (selected.Length != 0) add(selected);
+                origin.Focus();
+            };
+            _picker = picker;
+            AcceptButton = CancelButton = null;
+            _settingsView.Visible = false;
+            Controls.Add(picker);
+            picker.BringToFront();
+            picker.FocusSearch();
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (_picker != null && keyData == Keys.Escape)
+            {
+                _picker.Cancel();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (_picker != null && e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                _picker.Cancel();
+            }
+            base.OnFormClosing(e);
         }
 
         private void InitPages()
@@ -142,83 +183,80 @@ namespace LiteMonitor.src.UI
             _pages.Clear();
             
             // 注册所有页面
-            AddNav("MainPanel", "🖥️ " + LanguageManager.T("Menu.MainFormSettings"), new MainPanelPage());
-            AddNav("Taskbar", "➖ " + LanguageManager.T("Menu.TaskbarSettings"), new TaskbarPage());
-            AddNav("Monitor", "📊 " + LanguageManager.T("Menu.MonitorItemDisplay"), new MonitorPage());
-            AddNav("Threshold", "🔔 " + LanguageManager.T("Menu.Thresholds"), new ThresholdPage());
-            AddNav("System", "⚙️ " + LanguageManager.T("Menu.SystemHardwar"), new SystemHardwarPage());
-            AddNav("Plugins", "🧩 " + LanguageManager.T("Menu.Plugins"), new PluginPage());
+            AddNav("MainPanel", LanguageManager.T("Menu.MainFormSettings"), static () => new MainPanelPage());
+            AddNav("Canvas", LanguageManager.T("Menu.Canvas"), static () => new CanvasPage());
+            AddNav("Taskbar", LanguageManager.T("Menu.TaskbarSettings"), static () => new TaskbarPage());
+            AddNav("Monitor", LanguageManager.T("Menu.MonitorItemDisplay"), static () => new MonitorPage());
+            AddNav("Threshold", LanguageManager.T("Menu.Thresholds"), static () => new ThresholdPage());
+            AddNav("System", LanguageManager.T("Menu.SystemHardwar"), static () => new SystemHardwarPage());
 
             _pnlNavContainer.PerformLayout();
-            SwitchPage("MainPanel");
         }
 
-        private void AddNav(string key, string text, SettingsPageBase page)
+        private void AddNav(string key, string text, Func<SettingsPageBase> create)
         {
-            // ★★★ 关键点 2：将 Draft 传递给页面，而不是 Live Settings ★★★
-            page.SetContext(_draftCfg, _mainForm, _ui);
-            _pages[key] = page;
-            var btn = new LiteNavBtn(text) { Tag = key };
+            _pages[key] = new Lazy<SettingsPageBase>(() =>
+            {
+                var page = create();
+                page.SetContext(_draftCfg, _mainForm, _ui);
+                return page;
+            });
+            string glyph = key switch
+            {
+                "MainPanel" => "\uE7F4", "Canvas" => "\uE91B", "Taskbar" => "\uE737",
+                "Monitor" => "\uE8FD", "Threshold" => "\uEA8F", _ => "\uE713"
+            };
+            var btn = new LiteNavBtn(text, glyph) { Tag = key };
             btn.Click += (s, e) => SwitchPage(key);
             _pnlNavContainer.Controls.Add(btn);
         }
 
         public void SwitchPage(string key)
         {
-            if (_currentKey == key) return;
-            _currentKey = key;
-
-            // 更新导航按钮状态
-            _pnlNavContainer.SuspendLayout();
-            foreach (Control c in _pnlNavContainer.Controls)
-                if (c is LiteNavBtn b) b.IsActive = ((string)b.Tag == key);
-            _pnlNavContainer.ResumeLayout();
-            _pnlNavContainer.Refresh(); 
-            Application.DoEvents();
-
-            if (_pages.ContainsKey(key))
+            if (_currentKey == key || !_pages.TryGetValue(key, out var factory)) return;
+            var previous = _currentKey.Length == 0 ? null : _pages[_currentKey].Value;
+            previous?.Save();
+            var page = factory.Value;
+            _pnlContent.SuspendLayout();
+            try
             {
-                // ★★★ 核心修复开始 ★★★
-                
-                // 1. 挂起父容器布局：告诉系统“在我操作完之前，千万不要重绘”
-                _pnlContent.SuspendLayout(); 
-                
-                try 
+                if (page.Parent == null)
                 {
-                    _pnlContent.Controls.Clear();
-                    var targetPage = _pages[key];
-                    
-                    // 2. 关键技：手动预设尺寸
-                    // 在 Dock 生效前，先强制把它设为和父容器一样大。
-                    // 这样即使 Layout 有微小延迟，肉眼看到的也是填满的状态。
-                    targetPage.Size = _pnlContent.ClientSize; 
-                    targetPage.Dock = DockStyle.Fill; // 双保险
-
-                    _pnlContent.Controls.Add(targetPage);
-                    targetPage.OnShow();
+                    page.Visible = false;
+                    page.Size = _pnlContent.ClientSize;
+                    _pnlContent.Controls.Add(page);
                 }
-                finally
+                page.OnShow();
+                page.BringToFront();
+                page.Visible = true;
+                if (previous != null) previous.Visible = false;
+                _library.Visible = key == "Monitor";
+                if (page is CanvasPage canvas && _presetBar == null)
                 {
-                    // 3. 恢复布局：此时控件大小已正确，系统一次性绘制最终画面
-                    _pnlContent.ResumeLayout(); 
+                    _presetBar = canvas.PresetBar;
+                    _heading.Controls.Add(_presetBar);
                 }
-                // ★★★ 核心修复结束 ★★★
+                if (_presetBar != null) _presetBar.Visible = page is CanvasPage;
+                foreach (var button in _pnlNavContainer.Controls.OfType<LiteNavBtn>())
+                {
+                    bool active = Equals(button.Tag, key);
+                    if (active) _heading.Text = button.Text;
+                    if (active == button.IsActive) continue;
+                    button.IsActive = active;
+                    button.Invalidate();
+                }
+                _currentKey = key;
             }
+            finally { _pnlContent.ResumeLayout(true); }
         }
 
-        private void ApplySettings()
+        private bool ApplySettings()
         {
             bool oldAutoStart = _cfg.AutoStart;
 
-            // 保存逻辑顺序优化
-            foreach (var kv in _pages) 
+            if (_currentKey == "Monitor")
             {
-                if (kv.Key != "Monitor") kv.Value.Save(); 
-            }
-            
-            if (_pages.ContainsKey("Monitor")) 
-            {
-                _pages["Monitor"].Save();
+                _pages["Monitor"].Value.Save();
             }
             
             // ★★★ Draft 机制核心：提交事务 ★★★
@@ -232,7 +270,14 @@ namespace LiteMonitor.src.UI
             {
                 // 自动纠正：如果所有可交互入口都被封死（隐藏或穿透+隐藏托盘），强制显示托盘
                 _draftCfg.HideTrayIcon = false;
-                MessageBox.Show("为了防止所有可交互入口都被死锁（隐藏或穿透+隐藏托盘），已强制显示托盘图标。", "LiteMonitor", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(LanguageManager.T("Editor.TrayRequired"), "SlimMonitor", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+
+            if (_cfg.OverlayHotkey != _draftCfg.OverlayHotkey && !_mainForm.TryHotkey(_draftCfg.OverlayHotkey))
+            {
+                MessageBox.Show(this, LanguageManager.T("Editor.ShortcutBusy"), "SlimMonitor",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
             }
 
             // 2. 合并变更到 Live Settings
@@ -244,10 +289,8 @@ namespace LiteMonitor.src.UI
             
             // 4. 应用副作用 (刷新界面)
             AppActions.ApplyAllSettings(_cfg, _mainForm, _ui, autoStartChanged);
+            return true;
 
-            // 5. [Fix] Rebase Draft to match Live
-            // 将 Live 环境中由插件生成的最新监控项同步回 Draft，并保留动态显示属性
-            SettingsChanger.RebaseDraftMonitorItems(_cfg, _draftCfg);
         }
     }
 }

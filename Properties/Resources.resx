@@ -121,10 +121,6 @@
   <data name="AppIcon" type="System.Resources.ResXFileRef, System.Windows.Forms">
     <value>..\resources\assets\app.ico;System.Drawing.Icon, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
-  <data name="CleanMem" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\resources\assets\CleanMem.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
-    <comment>CleanMem</comment>
-  </data>
   <data name="HardwareInfo" type="System.Resources.ResXFileRef, System.Windows.Forms">
     <value>..\resources\assets\HardwareInfo.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
     <comment>HardwareInfo.png</comment>
@@ -132,10 +128,6 @@
   <data name="MonitorHistory" type="System.Resources.ResXFileRef, System.Windows.Forms">
     <value>..\resources\assets\MonitorHistory.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
     <comment>监控历史</comment>
-  </data>
-  <data name="NetworkIcon" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\resources\assets\NetworkTest.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
-    <comment>网络图标</comment>
   </data>
   <data name="Settings" type="System.Resources.ResXFileRef, System.Windows.Forms">
     <value>..\resources\assets\Settings.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>

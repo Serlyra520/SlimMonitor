@@ -1,9 +1,9 @@
 using System;
 using System.Drawing;
 using System.Windows.Forms;
-using static LiteMonitor.src.UI.Helpers.NativeMethods;
+using static SlimMonitor.src.UI.Helpers.NativeMethods;
 
-namespace LiteMonitor.src.UI.Helpers
+namespace SlimMonitor.src.UI.Helpers
 {
     /// <summary>
     /// Win11 任务栏策略
@@ -44,6 +44,8 @@ namespace LiteMonitor.src.UI.Helpers
 
             if (isAttached)
             {
+                if (GetWindowRect(_form.Handle, out RECT actual) && actual.left == left && actual.top == top &&
+                    actual.right - left == w && actual.bottom - top == h) return;
                 // [Fix #292] Use GetWindowRect for manual relative coordinate calculation
                 // This avoids potential ScreenToClient drift issues on multi-monitor setups during startup
                 // ScreenToClient relies on the window's internal state which might be unstable during init

@@ -1,7 +1,7 @@
-using LiteMonitor.src.Core;
+using SlimMonitor.src.Core;
 using System.Drawing.Text;
 
-namespace LiteMonitor
+namespace SlimMonitor
 {
     /// <summary>
     /// 任务栏渲染器（仅负责绘制，不再负责布局）
@@ -15,13 +15,13 @@ namespace LiteMonitor
 
         // 浅色主题
         private static readonly Color LABEL_LIGHT = Color.FromArgb(20, 20, 20);
-        private static readonly Color SAFE_LIGHT = Color.FromArgb(0x00, 0x80, 0x40);
+        private static readonly Color SAFE_LIGHT = src.UI.Controls.UIColors.Primary;
         private static readonly Color WARN_LIGHT = Color.FromArgb(0xB5, 0x75, 0x00);
         private static readonly Color CRIT_LIGHT = Color.FromArgb(0xC0, 0x30, 0x30);
 
         // 深色主题
         private static readonly Color LABEL_DARK = Color.White;
-        private static readonly Color SAFE_DARK = Color.FromArgb(0x66, 0xFF, 0x99);
+        private static readonly Color SAFE_DARK = Color.FromArgb(0x80, 0xE4, 0xD7);
         private static readonly Color WARN_DARK = Color.FromArgb(0xFF, 0xD6, 0x66);
         private static readonly Color CRIT_DARK = Color.FromArgb(0xFF, 0x66, 0x66);
 
@@ -29,24 +29,24 @@ namespace LiteMonitor
         private static bool _useCustom = false;
         private static Color _cLabel, _cSafe, _cWarn, _cCrit;
 
-        // ★★★ [新增] 极简的核心：手动刷新缓存 ★★★
-        // 在 UIController 初始化或配置变更时调用它
-        public static void ReloadStyle(Settings cfg)
-        {     
+        internal static Font ReloadStyle(Settings cfg, float factor = 1, int rowHeight = int.MaxValue)
+        {
             var s = cfg.GetStyle();
-
-            // ★★★ 修复：先释放旧字体资源，防止 GDI 句柄泄漏 ★★★
-            if (_cachedFont != null)
+            float size = s.Size;
+            if (cfg.SmartStyle)
             {
-                try { _cachedFont.Dispose(); } catch { }
-                _cachedFont = null;
+                size = Math.Max(9f, MathF.Round(s.Size * factor * 2) / 2);
+                var proposed = UIUtils.GetFont(s.Font, size, s.Bold);
+                if (proposed.Height > rowHeight)
+                    size = Math.Max(6f, MathF.Floor(size * rowHeight / proposed.Height * 2) / 2);
             }
-
-            // 无论开关怎么变，这里拿到的永远是正确参数
-            _cachedFont = UIUtils.GetFont(s.Font, s.Size, s.Bold);
+            // 测宽和绘制使用同一个字体。独立持有副本，避免主题重载时缓存被清空。
+            var next = (Font)UIUtils.GetFont(s.Font, size, s.Bold).Clone();
+            _cachedFont?.Dispose();
+            _cachedFont = next;
 
             // 颜色依然允许自定义
-            _useCustom = cfg.TaskbarCustomStyle;
+            _useCustom = cfg.TaskbarCustomStyle && !cfg.SmartStyle;
             if (_useCustom)
             {
                 try {
@@ -59,9 +59,10 @@ namespace LiteMonitor
                     _useCustom = false; 
                 }
             }
+            return next;
         }
 
-        public static void Render(Graphics g, List<Column> cols, bool light) // <--- 新的
+        public static void Render(Graphics g, List<Column> cols, bool light, Theme? palette = null)
         {
             // [防空策略] 万一还没人调用 ReloadStyle，就自己兜底初始化一次
             if (_cachedFont == null)
@@ -82,19 +83,19 @@ namespace LiteMonitor
                 // ★★★ [新增]：如果只有 Top 没有 Bottom，强制使用全高绘制（居中）
                 if (col.Top != null && col.Bottom == null && col.Bounds != Rectangle.Empty)
                 {
-                    DrawItem(g, col.Top, col.Bounds, light);
+                    DrawItem(g, col.Top, col.Bounds, light, palette);
                     continue; // 处理完这个特殊情况直接跳过本次循环
                 }
 
                 if (col.BoundsTop != Rectangle.Empty && col.Top != null)
-                    DrawItem(g, col.Top, col.BoundsTop, light);
+                    DrawItem(g, col.Top, col.BoundsTop, light, palette);
 
                 if (col.BoundsBottom != Rectangle.Empty && col.Bottom != null)
-                    DrawItem(g, col.Bottom, col.BoundsBottom, light);
+                    DrawItem(g, col.Bottom, col.BoundsBottom, light, palette);
             }
         }
 
-        private static void DrawItem(Graphics g, MetricItem item, Rectangle rc, bool light)
+        private static void DrawItem(Graphics g, MetricItem item, Rectangle rc, bool light, Theme? palette)
         {
             // ★★★ 优化：直接使用缓存的 ShortLabel，避免每帧生成 Key 和查询字典 ★★★
             string label = item.ShortLabel;
@@ -118,7 +119,12 @@ namespace LiteMonitor
             Color labelColor, valueColor;
 
             // ★★★ [修改] 颜色选择逻辑 ★★★
-            if (_useCustom)
+            if (palette != null)
+            {
+                labelColor = ThemeManager.ParseColor(palette.Color.TextPrimary);
+                valueColor = item.GetTextColor(palette);
+            }
+            else if (_useCustom)
             {
                 // 自定义模式：忽略系统明暗，强制使用自定义色
                 labelColor = _cLabel;
@@ -132,36 +138,9 @@ namespace LiteMonitor
             }
 
             // ★★★ 修复：如果开启了隐藏标签 (如 IP/Dashboard)，则仅绘制 Value (左对齐) ★★★
-            if (hideLabel)
-            {
-                TextRenderer.DrawText(
-                    g, value, font, rc, valueColor,
-                    TextFormatFlags.Left |
-                    TextFormatFlags.VerticalCenter |
-                    TextFormatFlags.NoPadding |
-                    TextFormatFlags.NoClipping
-                );
-                return;
-            }
-
-            // Label 左对齐
-            TextRenderer.DrawText(
-                g, label, font, rc, labelColor,
-                TextFormatFlags.Left |
-                TextFormatFlags.VerticalCenter |
-                TextFormatFlags.NoPadding |
-                TextFormatFlags.NoClipping
-            );
-
-            // Value 右对齐
-            TextRenderer.DrawText(
-                g, value, font, rc, valueColor,
-                TextFormatFlags.Right |
-                TextFormatFlags.VerticalCenter |
-                TextFormatFlags.NoPadding |
-                TextFormatFlags.NoClipping
-            );
+            HorizontalRenderer.DrawPair(g, rc, hideLabel ? "" : label, value, font, font, labelColor, valueColor);
         }
+
         // [新增] 辅助：根据状态快速获取颜色 (替代原来的 PickColor)
         private static Color GetStateColor(int state, bool light)
         {

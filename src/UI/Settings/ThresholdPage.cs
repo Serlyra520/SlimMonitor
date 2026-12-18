@@ -1,50 +1,33 @@
 using System;
 using System.Drawing;
 using System.Windows.Forms;
-using LiteMonitor.src.Core;
-using LiteMonitor.src.UI.Controls;
+using SlimMonitor.src.Core;
+using SlimMonitor.src.UI.Controls;
 
-namespace LiteMonitor.src.UI.SettingsPage
+namespace SlimMonitor.src.UI.SettingsPage
 {
-    public class ThresholdPage : SettingsPageBase
+    public class ThresholdPage : GroupedSettingsPage
     {
-        private Panel _container;
-        private bool _isLoaded = false;
-
-        public ThresholdPage()
+        protected override void BuildGroups()
         {
-            this.BackColor = UIColors.MainBg;
-            this.Dock = DockStyle.Fill;
-            this.Padding = new Padding(0);
-            _container = new BufferedPanel { Dock = DockStyle.Fill, AutoScroll = true, Padding = UIUtils.S(new Padding(20)) }; 
-            this.Controls.Add(_container);
-        }
-
-        public override void OnShow()
-        {
-            base.OnShow();
-            if (Config == null || _isLoaded) return;
-
-            _container.SuspendLayout();
-            ClearAndDispose(_container.Controls);
-
-            // === 1. Alert Temp ===
-            var grpAlert = new LiteSettingsGroup(LanguageManager.T("Menu.AlertTemp"));
+            var grpAlert = new LiteSettingsGroup(LanguageManager.T("Editor.TemperatureAlerts"));
             
-            grpAlert.AddToggle(this, "Menu.AlertTemp", 
+            var alert = grpAlert.AddToggle(this, "Menu.AlertTemp",
                 () => Config.AlertTempEnabled, 
                 v => Config.AlertTempEnabled = v);
 
-            grpAlert.AddInt(this, "Menu.AlertThreshold", "°C", 
+            var limit = grpAlert.AddInt(this, "Menu.AlertThreshold", "°C",
                 () => Config.AlertTempThreshold, 
                 v => Config.AlertTempThreshold = v, 
                 width: 80, color: UIColors.TextCrit);
 
+            limit.Parent!.Visible = Config.AlertTempEnabled;
+            alert.CheckedChanged += (_, _) => limit.Parent!.Visible = alert.Checked;
             AddGroupToPage(grpAlert);
 
             // === 2. Hardware ===
             var grpHardware = new LiteSettingsGroup(LanguageManager.T("Menu.GeneralHardware"));
-            grpHardware.AddHint(LanguageManager.T("Menu.ThresholdsTips"));
+
             
             grpHardware.AddThreshold(this, LanguageManager.T("Menu.HardwareLoad"), "%", Config.Thresholds.Load);
             grpHardware.AddThreshold(this, LanguageManager.T("Menu.HardwareTemp"), "°C", Config.Thresholds.Temp);
@@ -66,18 +49,8 @@ namespace LiteMonitor.src.UI.SettingsPage
             grpData.AddThreshold(this, LanguageManager.T("Items.DATA.DayUp"), "MB", Config.Thresholds.DataUpMB);
             grpData.AddThreshold(this, LanguageManager.T("Items.DATA.DayDown"), "MB", Config.Thresholds.DataDownMB);
 
+            grpData.CollapseInitially();
             AddGroupToPage(grpData);
-
-            _container.ResumeLayout();
-            _isLoaded = true;
-        }
-
-        private void AddGroupToPage(LiteSettingsGroup group)
-        {
-            var wrapper = new Panel { Dock = DockStyle.Top, AutoSize = true, Padding = UIUtils.S(new Padding(0, 0, 0, 20)) };
-            wrapper.Controls.Add(group);
-            _container.Controls.Add(wrapper);
-            _container.Controls.SetChildIndex(wrapper, 0);
         }
     }
 }

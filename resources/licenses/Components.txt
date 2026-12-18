@@ -1,0 +1,24 @@
+SlimMonitor includes the following third-party components.
+
+Mozilla Public License 2.0 (MPL-2.0.txt)
+The corresponding source for the unmodified libraries is available at:
+
+LibreHardwareMonitorLib 0.9.6 — LibreHardwareMonitor contributors
+https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/3d331e3370efb858411f19511373eff65a218701
+
+BlackSharp.Core 1.0.7 — Florian K.
+https://github.com/Blacktempel/BlackSharp/tree/c70b735c6cec123ee8a046ac4a0bc6c606f52cf0
+
+DiskInfoToolkit 1.1.2 — Florian K.
+https://github.com/Blacktempel/DiskInfoToolkit/tree/25319eae5781e75bcf141e844ceab2afe94d40ea
+
+RAMSPDToolkit-NDD 1.4.2 — Florian K.
+https://github.com/Blacktempel/RAMSPDToolkit/tree/3b47b960e0830fef344624ad5e389675d5f0a1ce
+
+HidSharp — Copyright 2010-2025 James Bellinger (HidSharp.txt)
+Microsoft.Diagnostics.Tracing.TraceEvent — .NET Foundation and Contributors (TraceEvent.txt)
+.NET libraries — .NET Foundation and Contributors (DotNet.txt)
+Manrope — Copyright 2019 The Manrope Project Authors (Manrope.txt)
+
+The optional PawnIO installer is distributed separately from the application code.
+https://pawnio.eu/

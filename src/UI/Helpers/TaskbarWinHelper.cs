@@ -5,10 +5,10 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
-using LiteMonitor.src.Core;
-using static LiteMonitor.src.UI.Helpers.NativeMethods;
+using SlimMonitor.src.Core;
+using static SlimMonitor.src.UI.Helpers.NativeMethods;
 
-namespace LiteMonitor.src.UI.Helpers
+namespace SlimMonitor.src.UI.Helpers
 {
     /// <summary>
     /// 任务栏集成策略接口
@@ -300,16 +300,33 @@ namespace LiteMonitor.src.UI.Helpers
             return false;
         }
 
-        public static bool IsCenterAligned()
+        private static long _nextOptionsCheck;
+        private static (bool Centered, int WidgetWidth) _options;
+
+        // 由任务栏窗口的 UI 线程读取，位置跟踪与 Explorer 设置检查分开。
+        internal static (bool Centered, int WidgetWidth) GetOptions()
         {
-            if (Environment.OSVersion.Version.Major < 10 || Environment.OSVersion.Version.Build < 22000) 
-                return false;
+            long now = Environment.TickCount64;
+            if (!_isWin11 || now < _nextOptionsCheck) return _options;
+            _nextOptionsCheck = now + 5000;
             try
             {
                 using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced");
-                return ((int)(key?.GetValue("TaskbarAl", 1) ?? 1)) == 1;
+                bool centered = key?.GetValue("TaskbarAl") is not 0;
+                int width = 0;
+                if (key?.GetValue("TaskbarDa") is int enabled && enabled != 0)
+                {
+                    string packages = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages");
+                    if (Directory.EnumerateDirectories(packages, "MicrosoftWindows.Client.WebExperience*").Any())
+                        width = 150 * GetTaskbarDpi() / 96;
+                }
+                _options = (centered, width);
             }
-            catch { return false; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                System.Diagnostics.Debug.WriteLine(ex.Message);
+            }
+            return _options;
         }
 
         public static int GetTaskbarDpi()
@@ -320,27 +337,6 @@ namespace LiteMonitor.src.UI.Helpers
                 try { return (int)GetDpiForWindow(taskbar); } catch { }
             }
             return 96;
-        }
-
-        public static int GetWidgetsWidth()
-        {
-            int dpi = GetTaskbarDpi();
-            if (_isWin11)
-            {
-                string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                string pkg = Path.Combine(local, "Packages");
-                bool hasWidgetPkg = false;
-                try { hasWidgetPkg = Directory.GetDirectories(pkg, "MicrosoftWindows.Client.WebExperience*").Any(); } catch {}
-                
-                if (!hasWidgetPkg) return 0;
-
-                using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced");
-                if (key == null) return 0;
-
-                object? val = key.GetValue("TaskbarDa");
-                if (val is int i && i != 0) return 150 * dpi / 96;
-            }
-            return 0;
         }
 
         public static void ActivateWindow(IntPtr handle) => SetForegroundWindow(handle);

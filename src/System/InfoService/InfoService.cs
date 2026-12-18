@@ -4,10 +4,10 @@ using System.Threading.Tasks;
 using System.Runtime.InteropServices; // [Added] For P/Invoke
 using System.Diagnostics; // [Added] For Process
 using System.Net.NetworkInformation; // [Added] For NetworkChange
-using LiteMonitor.src.SystemServices;
-using LiteMonitor.src.Core;
+using SlimMonitor.src.SystemServices;
+using SlimMonitor.src.Core;
 
-namespace LiteMonitor.src.SystemServices.InfoService
+namespace SlimMonitor.src.SystemServices.InfoService
 {
     /// <summary>
     /// 系统信息服务 (单例)
@@ -158,41 +158,6 @@ namespace LiteMonitor.src.SystemServices.InfoService
         }
 
         /// <summary>
-        /// 外部注入通用数据 (例如插件抓取的数据)
-        /// </summary>
-        public void InjectValue(string key, string value)
-        {
-            if (string.IsNullOrEmpty(key)) return;
-            // [Optimization] Intern keys and values from external injections
-            SetData(UIUtils.Intern(key), value);
-        }
-
-        /// <summary>
-        /// 外部注入 IP (例如从配置缓存恢复)
-        /// </summary>
-        public void InjectIP(string ip)
-        {
-            if (string.IsNullOrEmpty(ip) || ip == DEFAULT_IP) return;
-
-            SetData(KEY_IP, ip);
-            // If valid IP injected, switch to slow update immediately
-            _currentInterval = INTERVAL_SLOW;
-        }
-
-        public void RemoveDataByPrefix(string prefix)
-        {
-            if (string.IsNullOrEmpty(prefix)) return;
-            lock (_lock)
-            {
-                var keysToRemove = _data.Keys.Where(k => k.StartsWith(prefix)).ToList();
-                foreach (var k in keysToRemove)
-                {
-                    _data.Remove(k);
-                }
-            }
-        }
-
-        /// <summary>
         /// 主循环调用 (建议每帧或定时器调用)
         /// </summary>
         public void Update()
@@ -223,6 +188,7 @@ namespace LiteMonitor.src.SystemServices.InfoService
                 SetData(KEY_TIME, _lastTimeStr);
             }
 
+            if (now.Minute == _lastUptimeMinute && _lastUptimeStr.Length > 0) return;
             // Uptime
             // [Optimization] Update every minute, hide seconds
             // [Fix] 改用 QueryUnbiasedInterruptTime (不含休眠) 替代 Environment.TickCount64 (含休眠)

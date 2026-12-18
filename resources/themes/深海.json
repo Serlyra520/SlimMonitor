@@ -1,0 +1,40 @@
+{
+  "version": 3,
+  "name": "深海",
+  "layout": {
+    "showTitle": false,
+    "showGroups": true,
+    "rowHeight": 40,
+    "padding": 13,
+    "cornerRadius": 14,
+    "groupRadius": 9,
+    "groupPadding": 6,
+    "groupSpacing": 29,
+    "groupBottom": 0,
+    "groupTitleOffset": 5,
+    "itemGap": 2
+  },
+  "font": {
+    "family": "Microsoft YaHei UI",
+    "valueFamily": "Segoe UI Semibold",
+    "title": 11,
+    "group": 10,
+    "item": 9,
+    "value": 11,
+    "bold": false
+  },
+  "color": {
+    "background": "#081727",
+    "groupBackground": "#162739",
+    "textTitle": "#EAF7FC",
+    "textGroup": "#7BDFFF",
+    "textPrimary": "#D2E5EC",
+    "valueSafe": "#92E4FF",
+    "valueWarn": "#FACE66",
+    "valueCrit": "#FFA7A8",
+    "barBackground": "#324456",
+    "barLow": "#02CBF7",
+    "barMid": "#F3B246",
+    "barHigh": "#FF858D"
+  }
+}

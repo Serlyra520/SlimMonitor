@@ -3,10 +3,10 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
-using LiteMonitor.src.Core;
-using LiteMonitor.src.UI.Controls;
+using SlimMonitor.src.Core;
+using SlimMonitor.src.UI.Controls;
 
-namespace LiteMonitor.src.UI.SettingsPage
+namespace SlimMonitor.src.UI.SettingsPage
 {
     /// <summary>
     /// UI Builder Extension Methods
@@ -23,7 +23,7 @@ namespace LiteMonitor.src.UI.SettingsPage
         /// </summary>
         public static LiteCheck AddToggle(this LiteSettingsGroup group, SettingsPageBase page, string titleKey, Func<bool> get, Action<bool> set)
         {
-            var chk = new LiteCheck(get(), LanguageManager.T("Menu.Enable"));
+            var chk = new LiteCheck(get());
             
             // Immediate binding: Update Draft on Change
             chk.CheckedChanged += (s, e) => set(chk.Checked);
@@ -31,22 +31,6 @@ namespace LiteMonitor.src.UI.SettingsPage
             
             group.AddItem(new LiteSettingsItem(LanguageManager.T(titleKey), chk));
             return chk;
-        }
-
-        /// <summary>
-        /// Adds a string input (LiteUnderlineInput)
-        /// </summary>
-        public static LiteUnderlineInput AddInput(this LiteSettingsGroup group, SettingsPageBase page, string titleKey, Func<string> get, Action<string> set, string placeholder = "", int width = 100, HorizontalAlignment align = HorizontalAlignment.Left)
-        {
-            var input = new LiteUnderlineInput(get(), "", "", width, null, align);
-            if (!string.IsNullOrEmpty(placeholder)) input.Placeholder = placeholder;
-
-            // Immediate binding
-            input.Inner.TextChanged += (s, e) => set(input.Inner.Text);
-            page.RegisterRefresh(() => input.Inner.Text = get());
-            
-            group.AddItem(new LiteSettingsItem(LanguageManager.T(titleKey), input));
-            return input;
         }
 
         /// <summary>
@@ -122,10 +106,11 @@ namespace LiteMonitor.src.UI.SettingsPage
             else if (cmb.Items.Count > 0) cmb.SelectedIndex = 0;
 
             // Immediate binding
-            cmb.Inner.SelectedIndexChanged += (s, e) => set(cmb.Text);
+            cmb.Inner.SelectionChangeCommitted += (_, _) => set(cmb.Text);
             page.RegisterRefresh(() => 
             {
                 string current = get();
+                if (cmb.Text == current) return;
                 if (cmb.Items.Contains(current)) cmb.SelectedItem = current;
                 else if (cmb.Items.Count > 0) cmb.SelectedIndex = 0;
             });
@@ -169,28 +154,13 @@ namespace LiteMonitor.src.UI.SettingsPage
         /// <summary>
         /// Adds a ComboBox for dynamic key-value pairs
         /// </summary>
-        public static LiteComboBox AddComboPair(this LiteSettingsGroup group, SettingsPageBase page, string title, IEnumerable<dynamic> options, Func<string> get, Action<string> set)
+        public static LiteComboBox AddComboPair(this LiteSettingsGroup group, SettingsPageBase page, string title, IEnumerable<(string Label, string Value)> options, Func<string> get, Action<string> set)
         {
             var cmb = new LiteComboBox();
-            foreach (var opt in options)
-            {
-                string label = "";
-                string val = "";
-                
-                // Reflection to get Label/Value
-                Type t = opt.GetType();
-                var pLabel = t.GetProperty("Label");
-                var pValue = t.GetProperty("Value");
-                
-                if (pLabel != null) label = pLabel.GetValue(opt)?.ToString();
-                if (pValue != null) val = pValue.GetValue(opt)?.ToString();
-                
-                cmb.AddItem(label, val);
-            }
-
+            foreach (var opt in options) cmb.AddItem(opt.Label, opt.Value);
             cmb.SelectValue(get());
             // Immediate binding
-            cmb.Inner.SelectedIndexChanged += (s, e) => set(cmb.SelectedValue);
+            cmb.Inner.SelectionChangeCommitted += (_, _) => set(cmb.SelectedValue);
             page.RegisterRefresh(() => cmb.SelectValue(get()));
             AttachAutoWidth(cmb);
 
@@ -228,16 +198,6 @@ namespace LiteMonitor.src.UI.SettingsPage
             var row = new LiteActionRow(title, rightControl);
             group.AddFullItem(row);
             return row;
-        }
-
-        /// <summary>
-        /// Shortcut for Action Row with a Button
-        /// </summary>
-        public static LiteActionRow AddButton(this LiteSettingsGroup group, string title, string btnText, Action onClick, bool isPrimary = false)
-        {
-            var btn = new LiteButton(btnText, isPrimary);
-            btn.Click += (s, e) => onClick?.Invoke();
-            return group.AddAction(title, btn);
         }
 
         /// <summary>

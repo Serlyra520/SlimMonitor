@@ -1,10 +1,10 @@
-using LiteMonitor.src.Core;
+using SlimMonitor.src.Core;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 
-namespace LiteMonitor
+namespace SlimMonitor
 {
     public enum LayoutMode
     {
@@ -24,6 +24,12 @@ namespace LiteMonitor
         // DPI
         private readonly float _dpiScale;
 
+        private readonly List<(MetricItem Item, string Text)> _dynamicLabels = new();
+        private bool _hasBattery;
+        private (bool Ac, bool Charging) _power;
+        private (bool Ram, bool Vram) _capacityKnown;
+        private static (bool, bool) CapacityKnown => (Settings.DetectedRamTotalGB > 0, Settings.DetectedGpuVramTotalGB > 0);
+
         public int PanelWidth { get; private set; }
 
         public HorizontalLayout(Theme t, int initialWidth, LayoutMode mode, Settings? settings = null)
@@ -37,7 +43,7 @@ namespace LiteMonitor
                 _dpiScale = g.DpiX / 96f;
             }
 
-            _padding = t.Layout.Padding;
+            _padding = mode == LayoutMode.Taskbar ? (int)Math.Round(12 * _dpiScale) : t.Layout.Padding;
 
             if (mode == LayoutMode.Horizontal)
                 _rowH = Math.Max(t.FontItem.Height, t.FontValue.Height);
@@ -50,212 +56,88 @@ namespace LiteMonitor
         /// <summary>
         /// Build：横屏/任务栏共用布局
         /// </summary>
-        public int Build(List<Column> cols, int taskbarHeight = 32)
+        public int Build(List<Column> cols, int taskbarHeight = 32, Font? barFont = null, int availableWidth = int.MaxValue)
         {
-            if (cols == null || cols.Count == 0) return 0;
-            
-            var s = _settings.GetStyle();
-            int pad = _padding;
-            int padV = _padding / 2;
-            bool isTaskbarSingle = (_mode == LayoutMode.Taskbar && _settings.TaskbarSingleLine);
-            bool isHorizontalSingle = (_mode == LayoutMode.Horizontal && _settings.HorizontalSingleLine);
-
-            if (_mode == LayoutMode.Taskbar)
+            _dynamicLabels.Clear();
+            _hasBattery = false;
+            _capacityKnown = CapacityKnown;
+            bool taskbar = _mode == LayoutMode.Taskbar;
+            var style = taskbar ? _settings.GetStyle() : default;
+            bool single = taskbar ? _settings.TaskbarSingleLine : _settings.HorizontalSingleLine;
+            int padY = taskbar ? 0 : _padding / 2;
+            if (taskbar)
             {
-                padV = 0;
-                _rowH = isTaskbarSingle ? taskbarHeight : taskbarHeight / 2;
+                barFont ??= UIUtils.GetFont(style.Font, style.Size, style.Bold);
+                _rowH = single ? taskbarHeight : taskbarHeight / 2;
             }
-
-            int totalWidth = pad * 2;
-            float dpi = _dpiScale;
-
-            using (var g = Graphics.FromHwnd(IntPtr.Zero))
-            {
-                foreach (var col in cols)
-                {
-                    // 分别计算 Top 和 Bottom 的所需宽度，然后取最大值
-                    int widthTop = 0;
-                    int widthBottom = 0;
-
-
-
-                    // 执行测量
-                    widthTop = MeasureMetricItem(g, col.Top, s);
-                    widthBottom = MeasureMetricItem(g, col.Bottom, s);
-
-                    // ★★★ 核心修复：列宽取上下两者的最大值 ★★★
-                    // 这样即使 IP 在下面，列宽也会被 IP 撑大；
-                    // 同时上面的普通项也能利用这个宽度正常显示（虽然左右会有空余，但不会重叠）
-                    col.ColumnWidth = Math.Max(widthTop, widthBottom);
-                    
-                    totalWidth += col.ColumnWidth;
-                }
-            }
-
-
-             // 组间距逻辑
-            int gapBase = (_mode == LayoutMode.Taskbar) ? s.Gap : _settings.HorizontalItemSpacing; 
-            int gap = (int)Math.Round(gapBase * dpi); 
-
-            if (cols.Count > 1) totalWidth += (cols.Count - 1) * gap;
-            PanelWidth = totalWidth;
-            
-            // ===== 设置列 Bounds =====
-            int x = pad;
-
+            int gap = Math.Max(0, (int)Math.Round((taskbar ? style.Gap : _settings.HorizontalItemSpacing) * _dpiScale));
+            int height = _rowH * (single ? 1 : 2);
+            int limit = taskbar || _settings.HorizontalColumns <= 0 ? cols.Count : _settings.HorizontalColumns;
+            int x = _padding, y = padY, count = 0;
+            PanelWidth = 2 * _padding;
+            using var g = Graphics.FromHwnd(IntPtr.Zero);
             foreach (var col in cols)
             {
-                int colHeight;
-                if (isTaskbarSingle || isHorizontalSingle)
-                    colHeight = _rowH;
-                else
-                    colHeight = _rowH * 2;
-                
-                col.Bounds = new Rectangle(x, padV, col.ColumnWidth, colHeight);
-
-                if (_mode == LayoutMode.Taskbar)
+                int width = Math.Max(MeasureMetricItem(g, col.Top, style, barFont), MeasureMetricItem(g, col.Bottom, style, barFont));
+                if (!taskbar && count > 0 && (count == limit || x + width + _padding > availableWidth))
                 {
-                    int fixOffset = 1; 
-                    
-                    if (isTaskbarSingle) {
-                        col.BoundsTop = new Rectangle(x, col.Bounds.Y + fixOffset, col.ColumnWidth, colHeight);
-                        col.BoundsBottom = Rectangle.Empty;
-                    } else {
-                        // 双行模式
-                        col.BoundsTop = new Rectangle(x, col.Bounds.Y + s.VOff + fixOffset, col.ColumnWidth, _rowH - s.VOff);
-                        col.BoundsBottom = new Rectangle(x, col.Bounds.Y + _rowH - s.VOff + fixOffset, col.ColumnWidth, _rowH);
-                    }
+                    x = _padding;
+                    y += height + Math.Max(2, _t.Layout.ItemGap);
+                    count = 0;
                 }
-                else
-                {
-                    // 横屏模式
-                    if (isHorizontalSingle)
-                    {
-                        // 单行模式：Top 居中显示，隐藏 Bottom
-                        col.BoundsTop = new Rectangle(col.Bounds.X, col.Bounds.Y, col.Bounds.Width, _rowH);
-                        col.BoundsBottom = Rectangle.Empty;
-                    }
-                    else
-                    {
-                        // 默认双行模式
-                        col.BoundsTop = new Rectangle(col.Bounds.X, col.Bounds.Y, col.Bounds.Width, _rowH);
-                        col.BoundsBottom = new Rectangle(col.Bounds.X, col.Bounds.Y + _rowH, col.Bounds.Width, _rowH);
-                    }
-                }
-                
-                // [补充修正] 如果是 NET.IP 混合列，我们需要告诉 Renderer 不要画 Label 区域，而是全宽显示
-                // 但由于 Renderer 是根据 (LabelRect, ValueRect) 绘图的，而 HorizontalLayout 不负责计算具体的 LabelRect
-                // 所以我们依赖 TaskbarRenderer 的逻辑：它会看 Label 是否为空。
-                // 只要列宽足够（ColumnWidth 够大），TaskbarRenderer 右对齐 Value 时就不会出问题。
-
-                x += col.ColumnWidth + gap;
+                col.ColumnWidth = width;
+                col.Bounds = new Rectangle(x, y, width, height);
+                int shift = taskbar && !single ? style.VOff : 0;
+                int top = y + (taskbar ? 1 : 0);
+                col.BoundsTop = new Rectangle(x, top + shift, width, _rowH - shift);
+                col.BoundsBottom = single ? Rectangle.Empty : new Rectangle(x, top + _rowH - shift, width, _rowH);
+                PanelWidth = Math.Max(PanelWidth, x + width + _padding);
+                x += width + gap;
+                count++;
             }
-
-            return padV * 2 + ((isTaskbarSingle || isHorizontalSingle) ? _rowH : _rowH * 2);
+            return y + height + padY;
         }
 
-        private int MeasureMetricItem(Graphics g, MetricItem item, Settings.TBStyle s)
+        private int MeasureMetricItem(Graphics g, MetricItem? item, Settings.TBStyle style, Font? barFont)
         {
             if (item == null) return 0;
-
-            float dpi = _dpiScale;
-
-            // [通用逻辑] 如果隐藏标签 (ShortLabel 为空 或 " ")，则只计算文本宽
-            if (string.IsNullOrEmpty(item.ShortLabel) || item.ShortLabel == " ")
+            if (item.TextValue != null) _dynamicLabels.Add((item, item.TextValue));
+            if (item.Key.StartsWith("BAT.", StringComparison.Ordinal))
             {
-                // 对于 Dashboard/IP 类，直接使用当前文本作为测量依据
-                string valText = item.TextValue ?? item.GetFormattedText(true);
-                if (string.IsNullOrEmpty(valText)) return 0;
-
-                Font valFont;
-                bool disposeFont = false;
-
-                if (_mode == LayoutMode.Taskbar)
-                {
-                    valFont = new Font(s.Font, s.Size, s.Bold ? FontStyle.Bold : FontStyle.Regular);
-                    disposeFont = true;
-                }
-                else
-                {
-                    valFont = _t.FontItem;
-                }
-
-                try
-                {
-                    int w = TextRenderer.MeasureText(g, valText, valFont,
-                        new Size(int.MaxValue, int.MaxValue),
-                        TextFormatFlags.NoPadding).Width;
-                    
-                    // 纯文本项建议稍微加一点点左右 padding，防止紧贴
-                    return w + 4;
-                }
-                finally
-                {
-                    if (disposeFont) valFont.Dispose();
-                }
+                _hasBattery = true;
+                _power = MetricUtils.GetPowerStatus();
             }
-            else
+            int Measure(string text, Font font) => TextRenderer.MeasureText(g, text, font,
+                new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding).Width;
+            var labelFont = barFont ?? _t.FontItem;
+            string label = _mode == LayoutMode.Taskbar ? item.ShortLabel : item.Label;
+            if (string.IsNullOrWhiteSpace(label))
             {
-                // [普通逻辑] 标签 + 数值 + 间距
-                // 1. Label
-                string label = item.ShortLabel;
-                Font labelFont, valueFont;
-                bool disposeFont = false;
-
-                if (_mode == LayoutMode.Taskbar)
-                {
-                    var fs = s.Bold ? FontStyle.Bold : FontStyle.Regular;
-                    var f = new Font(s.Font, s.Size, fs);
-                    labelFont = f; valueFont = f;
-                    disposeFont = true;
-                }
-                else
-                {
-                    labelFont = _t.FontItem;
-                    valueFont = _t.FontValue;
-                }
-
-                try
-                {
-                    int wLabel = TextRenderer.MeasureText(g, label, labelFont,
-                        new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding).Width;
-
-                    // 2. Value (使用样本值估算 或 真实值)
-                    string sample = GenerateSampleText(item);
-
-                    int wValue = TextRenderer.MeasureText(g, sample, valueFont,
-                        new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding).Width;
-
-                    // 3. Padding
-                    int paddingX;
-                    if (_mode == LayoutMode.Taskbar || _settings.HorizontalFollowsTaskbar)
-                        paddingX = (int)Math.Round(s.Inner * dpi);
-                    else
-                        paddingX = (int)Math.Round(_settings.HorizontalInnerSpacing * dpi);
-
-                    return wLabel + wValue + paddingX;
-                }
-                finally
-                {
-                    if (disposeFont)
-                    {
-                        labelFont.Dispose();
-                        // valueFont is same reference as labelFont in Taskbar mode
-                    }
-                }
+                string text = item.TextValue ?? GenerateSampleText(item);
+                return text.Length == 0 ? 0 : Measure(text, labelFont) + 4;
             }
+            int spacing = _mode == LayoutMode.Taskbar
+                ? style.Inner : _settings.HorizontalInnerSpacing;
+            return Measure(label, labelFont) + Measure(GenerateSampleText(item), barFont ?? _t.FontValue)
+                + (int)Math.Round(spacing * _dpiScale);
         }
 
         private string GenerateSampleText(MetricItem item)
         {
+            bool taskbar = _mode == LayoutMode.Taskbar;
+            string? userFmt = taskbar ? item.BoundConfig?.UnitTaskbar : item.BoundConfig?.UnitPanel;
+            if (item.BoundConfig?.Source is { } extra)
+            {
+                if (extra.Kind == "Health") return LanguageManager.T("Extra.Unhealthy");
+                string suffix = extra.Unit switch { "B/s" => "MB/s", "B" => "MB", _ => extra.Unit };
+                return "0000.00" + MetricUtils.GetDisplayUnit(item.Key, suffix, userFmt);
+            }
             // 1. 优先获取 TextValue
             string val = item.TextValue ?? "";
             
             // ★★★ 优化：直接调用 GetUnitStr 获取默认单位 ★★★
-            // 无论是硬件(°C) 还是 插件(从InfoService查)，这里都能统一拿到了
-            string rawUnit = MetricUtils.GetUnitStr(item.Key, 0, MetricUtils.UnitContext.Taskbar);
+            string rawUnit = MetricUtils.GetUnitStr(item.Key, 0, taskbar ? MetricUtils.UnitContext.Taskbar : MetricUtils.UnitContext.Panel);
 
-            // 2. 硬件监控项的特殊处理（如果没有 TextValue 且不是插件项，则使用硬件估算逻辑）
             if (string.IsNullOrEmpty(val) && !item.Key.StartsWith("DASH.", StringComparison.OrdinalIgnoreCase))
             {
                 val = MetricUtils.GetSampleValueStr(item.Key);
@@ -264,12 +146,11 @@ namespace LiteMonitor
                 var type = MetricUtils.GetType(item.Key);
                 if (type == MetricType.DataSpeed || type == MetricType.DataSize)
                 {
-                    rawUnit = "MB"; 
+                    rawUnit = !taskbar && type == MetricType.DataSpeed ? "MB/s" : "MB";
                 }
             }
 
             // 2. 处理显示单位 (叠加用户配置)
-            string userFmt = item.BoundConfig?.UnitTaskbar;
             string unit = MetricUtils.GetDisplayUnit(item.Key, rawUnit, userFmt);
 
             // 3. 拼接并生成样本 (将所有数字替换为 '0')
@@ -299,31 +180,18 @@ namespace LiteMonitor
             });
         }
 
-        // [通用方案] 获取当前布局的签名是否变化 (用于检测是否需要重绘)
-        public string GetLayoutSignature(List<Column> cols)
+        // 数值列以固定样本测宽。只有实际参与测宽的文本或单位变化时才重新布局。
+        internal bool NeedsLayout()
         {
-            if (cols == null || cols.Count == 0) return "";
-            
-            unchecked
+            if (_capacityKnown != CapacityKnown || (_hasBattery && _power != MetricUtils.GetPowerStatus())) return true;
+            foreach (var (item, text) in _dynamicLabels)
             {
-                int hash = 17;
-                foreach (var col in cols)
-                {
-                    // 直接计算 Top 和 Bottom 的特征哈希，不再生成中间样本字符串
-                    void AddItemToHash(MetricItem? item)
-                    {
-                        if (item == null) return;
-                        string text = item.TextValue ?? item.GetFormattedText(true);
-                        hash = hash * 31 + text.Length;
-                        // 关键：数字位宽一致，所以只对非数字字符（单位、小数点）做哈希
-                        foreach (char c in text) if (!char.IsDigit(c)) hash = (hash << 5) - hash + c;
-                    }
-
-                    AddItemToHash(col.Top);
-                    AddItemToHash(col.Bottom);
-                }
-                return hash.ToString();
+                if (item.TextValue == text) continue;
+                if (item.TextValue == null || item.TextValue.Length != text.Length) return true;
+                for (int i = 0; i < text.Length; i++)
+                    if (text[i] != item.TextValue[i] && !(char.IsDigit(text[i]) && char.IsDigit(item.TextValue[i]))) return true;
             }
+            return false;
         }
     }
 

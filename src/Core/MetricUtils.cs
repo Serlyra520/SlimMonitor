@@ -1,8 +1,7 @@
 using System;
 using System.Linq;
-using LiteMonitor.src.SystemServices.InfoService;
 
-namespace LiteMonitor.src.Core
+namespace SlimMonitor.src.Core
 {
     public enum MetricType
     {
@@ -21,7 +20,7 @@ namespace LiteMonitor.src.Core
     }
 
     /// <summary>
-    /// LiteMonitor 核心指标处理工具
+    /// SlimMonitor 核心指标处理工具
     /// 包含：类型解析、数据格式化、阈值评估、状态管理
     /// </summary>
     public static class MetricUtils
@@ -67,7 +66,7 @@ namespace LiteMonitor.src.Core
         // =========================================================
         public static MetricType GetType(string key)
         {
-            if (string.IsNullOrEmpty(key)) return MetricType.Unknown;
+            if (string.IsNullOrEmpty(key) || key.StartsWith("EXT.", StringComparison.Ordinal)) return MetricType.Unknown;
             
             if (key.Equals("FPS", StringComparison.OrdinalIgnoreCase)) return MetricType.FPS;
             if (key.StartsWith("BAT", StringComparison.OrdinalIgnoreCase))
@@ -188,6 +187,8 @@ namespace LiteMonitor.src.Core
         {
             var type = GetType(key);
             
+            if (key.StartsWith("EXT.", StringComparison.Ordinal)) return ExtraMetric.UnitOf(ExtraMetric.KindFrom(key));
+
             // 1. 内存 (GB vs %)
             if (type == MetricType.Memory) 
             {
@@ -197,8 +198,8 @@ namespace LiteMonitor.src.Core
                 double totalGB = (key.IndexOf("MEM", StringComparison.OrdinalIgnoreCase) >= 0) ? Settings.DetectedRamTotalGB : Settings.DetectedGpuVramTotalGB;
                 
                 return (totalGB > 0 && value.HasValue) 
-                    ? FormatDataSizeParts((value.Value / 100.0) * totalGB * 1073741824.0, -1).unit 
-                    : "GB";
+                    ? ScaleBytes((value.Value / 100.0) * totalGB * 1073741824.0).unit
+                    : "%";
             }
             
 
@@ -214,32 +215,19 @@ namespace LiteMonitor.src.Core
                     return "{u}";
                 }
 
-                // 需要根据数值重新计算单位 (FormatDataSizeParts 开销很小)
-                // UnitContext.Taskbar 对应紧凑模式 -> 整数 (0)
-                // UnitContext.Panel 对应主界面 -> 自适应 (-1)
-                int decimals = (context == UnitContext.Taskbar) ? 0 : -1;
-                string u = FormatDataSizeParts(value ?? 0, decimals).unit;
+                string u = ScaleBytes(value ?? 0).unit;
                 
                 if (type == MetricType.DataSpeed)
                     return context == UnitContext.Taskbar ? u : u + "/s";
                 
                 return u;
             }
-            // ★★★ [2] 新增：如果是插件项，去 InfoService 查默认单位 ★★★
-            if (key.StartsWith("DASH.", StringComparison.OrdinalIgnoreCase))
-            {
-                 // 尝试获取刚才 SyncService 注入的单位
-                 string u = InfoService.Instance.GetValue(key + ".Unit");
-                 if (!string.IsNullOrEmpty(u)) return u;
-            }
-
             // 3. 电池充电后缀
             // [Fix] 仅在真正充电时显示闪电图标 (AcOnline + IsCharging)
             // 充满电插着电源时 (AcOnline=true, IsCharging=false) 不应显示闪电
-            var pStatus = GetPowerStatus();
+            var pStatus = key.StartsWith("BAT", StringComparison.OrdinalIgnoreCase) ? GetPowerStatus() : default;
             string suffix = (
-                key.StartsWith("BAT", StringComparison.OrdinalIgnoreCase) 
-                && pStatus.AcOnline 
+                pStatus.AcOnline
                 && pStatus.IsCharging // <--- 新增条件
                 && context != UnitContext.SettingsPanel 
                 && context != UnitContext.SettingsTaskbar) ? "⚡" : "";
@@ -278,13 +266,8 @@ namespace LiteMonitor.src.Core
 
         public static string GetDisplayUnit(string key, string calculatedUnit, string? userFormat)
         {
-           if (string.IsNullOrEmpty(userFormat))
-            {
-                if (string.IsNullOrEmpty(userFormat) && userFormat != null) return ""; // Empty = Hide
-                // [Optimization] GetUnitStr already returns the correct unit (e.g., "MB" or "MB/s") based on context.
-                // We don't need to append "/s" here anymore.
-                return calculatedUnit;
-            }
+            if (userFormat == null) return calculatedUnit;
+            if (string.IsNullOrWhiteSpace(userFormat)) return "";
             return userFormat.Contains("{u}") ? userFormat.Replace("{u}", calculatedUnit) : userFormat;
         }
         // [Refactor] 统一数据大小格式化逻辑
@@ -294,9 +277,12 @@ namespace LiteMonitor.src.Core
         /// </summary>
         public static (string val, string unit) FormatDataSizeParts(double bytes, int decimals = -1)
         {
-            // [Optimization] Use cached array
-            // string[] sizes = { "KB", "MB", "GB", "TB", "PB" };
+            var (length, unit) = ScaleBytes(bytes);
+            return (FormatValueAdaptive(length, decimals), unit);
+        }
 
+        private static (double length, string unit) ScaleBytes(double bytes)
+        {
             // 将字节转换为 KB 作为基准
             double len = bytes / 1024.0;
 
@@ -310,7 +296,7 @@ namespace LiteMonitor.src.Core
             }
 
             // 返回格式化后的数值与对应单位
-            return (FormatValueAdaptive(len, decimals), _dataSizes[order]);
+            return (len, _dataSizes[order]);
         }
 
         public static string FormatDataSize(double bytes, string suffix = "", int decimals = -1)
@@ -411,21 +397,15 @@ namespace LiteMonitor.src.Core
         public static double GetAdaptivePercentage(string key, double val)
         {
             var cfg = Settings.Load();
-            float max = 1.0f;
-
-            if (key == "CPU.Clock") max = cfg.RecordedMaxCpuClock;
-            else if (key == "CPU.Power") max = cfg.RecordedMaxCpuPower;
-            else if (key == "GPU.Clock") max = cfg.RecordedMaxGpuClock;
-            else if (key == "GPU.Power") max = cfg.RecordedMaxGpuPower;
-            else if (key == "CPU.Fan") max = cfg.RecordedMaxCpuFan;
-            else if (key == "CPU.Pump") max = cfg.RecordedMaxCpuPump;
-            else if (key == "CASE.Fan") max = cfg.RecordedMaxChassisFan;
-            else if (key == "GPU.Fan") max = cfg.RecordedMaxGpuFan;
-            else if (key == "FPS") max = cfg.RecordedMaxFps;
-            else if (key == "CPU.Voltage") max = 1.6f;
-            else if (key == "BAT.Power") max = 100f;
-            else if (key == "BAT.Voltage") max = 20f;
-            else if (key == "BAT.Current") max = 5f;
+            float max = key switch
+            {
+                "FPS" => cfg.RecordedMaxFps,
+                "CPU.Voltage" => 1.6f,
+                "BAT.Power" => 100f,
+                "BAT.Voltage" => 20f,
+                "BAT.Current" => 5f,
+                _ => HardwareCalibration.Limit(cfg, key)
+            };
 
             if (max < 1) max = 1;
             double pct = val / max;
@@ -436,7 +416,5 @@ namespace LiteMonitor.src.Core
         // 5. 基础转换
         // =========================================================
         public static int ParseInt(string s) => int.TryParse(new string(s?.Where(c => char.IsDigit(c) || c == '-').ToArray()), out int v) ? v : 0;
-        public static double ParseDouble(string s) => double.TryParse(new string(s?.Where(c => char.IsDigit(c) || c == '.' || c == '-').ToArray()), out double v) ? v : 0;
-        public static string ToStr(double v, string format = "F1") => v.ToString(format);
     }
 }

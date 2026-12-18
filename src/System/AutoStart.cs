@@ -5,11 +5,12 @@ using System.Security.Principal;
 using System.Windows.Forms;
 using System.Xml.Linq; // 新增：用于 XDocument
 
-namespace LiteMonitor.src.SystemServices
+namespace SlimMonitor.src.SystemServices
 {
     public static class AutoStart
     {
-        private const string TaskName = "LiteMonitor_AutoStart";
+        private static string TaskName => Core.AppPaths.Installed
+            ? "SlimMonitor.Installed.AutoStart" : "SlimMonitor_AutoStart";
 
         public static void Set(bool enabled)
         {
@@ -32,7 +33,7 @@ namespace LiteMonitor.src.SystemServices
                 if (IsEnabledForCurrentExe(exePath)) return;
 
                 // 使用 XML 方案，这是唯一能同时满足 [不报PowerShell错误] + [实现电池启动] 的方案
-                string tempXmlPath = Path.Combine(Path.GetTempPath(), $"LiteMonitor_Task_{Guid.NewGuid()}.xml");
+                string tempXmlPath = Path.Combine(Path.GetTempPath(), $"SlimMonitor_Task_{Guid.NewGuid()}.xml");
 
                 try
                 {
@@ -77,21 +78,30 @@ namespace LiteMonitor.src.SystemServices
                     catch { /* 忽略删除失败，临时文件残留无害 */ }
                 }
             }
-            else
+            else Remove(TaskName);
+        }
+
+        private static void Remove(string taskName)
+        {
+            using var process = Process.Start(new ProcessStartInfo("schtasks.exe", $"/Delete /TN \"{taskName}\" /F")
             {
-                // 删除任务 (逻辑保持不变)
-                var startInfo = new ProcessStartInfo
-                {
-                    FileName = "schtasks.exe",
-                    Arguments = $"/Delete /TN \"{TaskName}\" /F",
-                    CreateNoWindow = true,
-                    UseShellExecute = false
-                };
-                using (var p = Process.Start(startInfo))
-                {
-                    p?.WaitForExit();
-                }
-            }
+                CreateNoWindow = true,
+                UseShellExecute = false
+            });
+            process?.WaitForExit();
+        }
+
+        internal static bool RestoreInstalled(string exePath)
+        {
+            if (IsEnabledForCurrentExe(exePath)) return true;
+            const string legacy = "LiteMonitor.Installed.AutoStart";
+            var oldExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                "LiteMonitor", "LiteMonitor.exe");
+            if (File.Exists(oldExe) || !IsEnabledForCurrentExe(oldExe, legacy)) return false;
+            Set(true);
+            if (!IsEnabledForCurrentExe(exePath)) return false;
+            Remove(legacy);
+            return true;
         }
 
         public static bool IsEnabled()
@@ -112,11 +122,11 @@ namespace LiteMonitor.src.SystemServices
             catch { return false; }
         }
 
-        private static bool IsEnabledForCurrentExe(string exePath)
+        internal static bool IsEnabledForCurrentExe(string exePath, string? name = null)
         {
             try
             {
-                var psi = new ProcessStartInfo("schtasks", $"/Query /TN \"{TaskName}\" /XML")
+                var psi = new ProcessStartInfo("schtasks", $"/Query /TN \"{name ?? TaskName}\" /XML")
                 {
                     CreateNoWindow = true,
                     UseShellExecute = false,
@@ -170,7 +180,7 @@ namespace LiteMonitor.src.SystemServices
                 new XElement(ns + "Task",
                     new XAttribute("version", "1.2"),
                     new XElement(ns + "RegistrationInfo",
-                        new XElement(ns + "Description", "LiteMonitor Auto Start")
+                        new XElement(ns + "Description", "SlimMonitor Auto Start")
                     ),
                     new XElement(ns + "Triggers",
                         new XElement(ns + "LogonTrigger",

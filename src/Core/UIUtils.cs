@@ -4,10 +4,10 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Linq;
 
-namespace LiteMonitor.src.Core
+namespace SlimMonitor.src.Core
 {
     /// <summary>
-    /// LiteMonitor UI Utilities (Refactored)
+    /// SlimMonitor UI Utilities (Refactored)
     /// Logic delegated to MetricUtils.
     /// This class now focuses on GDI+ Rendering helpers and Resource Management.
     /// </summary>
@@ -40,6 +40,23 @@ namespace LiteMonitor.src.Core
         // ============================================================
         public static float ScaleFactor { get; set; } = 1.0f;
 
+        // 后台枚举结束时，用户可能已切页或关闭窗口。只在原控件的 UI 线程交付结果。
+        internal static void PostToUi(this Control control, Action action)
+        {
+            if (!control.IsHandleCreated) return;
+            try
+            {
+                control.BeginInvoke(() =>
+                {
+                    if (!control.IsDisposed && !control.Disposing) action();
+                });
+            }
+            catch (InvalidOperationException) when (!control.IsHandleCreated || control.IsDisposed || control.Disposing)
+            {
+                // 窗口在投递前已关闭。
+            }
+        }
+
         public static int S(int px) => (int)(px * ScaleFactor);
         public static float S(float px) => px * ScaleFactor;
         public static Size S(Size size) => new Size(S(size.Width), S(size.Height));
@@ -49,14 +66,14 @@ namespace LiteMonitor.src.Core
         // 3. GDI+ Resource Cache (Brushes & Fonts)
         // ============================================================
         private static readonly Dictionary<string, SolidBrush> _brushCache = new(16);
-        private static readonly Dictionary<string, Pen> _penCache = new(16);
-        private static readonly Dictionary<string, Font> _fontCache = new(16);
+        private static readonly Dictionary<(int, float), Pen> _penCache = new(16);
+        private static readonly Dictionary<(string, float, bool), Font> _fontCache = new(16);
         private static readonly object _brushLock = new object();
         private const int MAX_BRUSH_CACHE = 32;
 
         public static Pen GetPen(Color color, float width = 1.0f)
         {
-            string key = $"{color.ToArgb()}_{width:F1}";
+            var key = (color.ToArgb(), width);
             lock (_brushLock)
             {
                 if (!_penCache.TryGetValue(key, out var pen))
@@ -104,7 +121,7 @@ namespace LiteMonitor.src.Core
 
         public static Font GetFont(string familyName, float size, bool bold)
         {
-            string key = $"{familyName}_{size}_{bold}";
+            var key = (familyName, size, bold);
             lock (_brushLock)
             {
                 if (!_fontCache.TryGetValue(key, out var font))
@@ -147,7 +164,7 @@ namespace LiteMonitor.src.Core
         {
             if (state == MetricUtils.STATE_CRIT) return ThemeManager.ParseColor(isValueText ? t.Color.ValueCrit : t.Color.BarHigh);
             if (state == MetricUtils.STATE_WARN) return ThemeManager.ParseColor(isValueText ? t.Color.ValueWarn : t.Color.BarMid);
-            return ThemeManager.ParseColor(t.Color.ValueSafe);
+            return ThemeManager.ParseColor(isValueText ? t.Color.ValueSafe : t.Color.BarLow);
         }
 
         // ============================================================

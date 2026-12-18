@@ -1,26 +1,66 @@
-using LiteMonitor.src.Core;
-using LiteMonitor.src.SystemServices.InfoService;
-using LiteMonitor.src.SystemServices;
+using SlimMonitor.src.Core;
+using SlimMonitor.src.UI.Helpers;
+using SlimMonitor.src.SystemServices.InfoService;
+using SlimMonitor.src.SystemServices;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
 
-namespace LiteMonitor
+namespace SlimMonitor
 {
     public class UIController : IDisposable
     {
         private readonly Settings _cfg;
         private readonly Form _form;
         private readonly HardwareMonitor _mon;
+        private Dictionary<string, float?> _readings = new(), _pending = new();
+        private string[] _keys = [];
+        private bool _dashboard, _battery, _paintPending;
+        private (bool, bool) _power;
+        private (float, float) _capacity;
+        internal MonitorLog Log { get; } = new();
+        private readonly HardwareCalibration _calibration = new();
+        internal event Action<bool>? TaskbarUpdated;
+
+        private float? ReadOnce(string key) => _readings.GetValueOrDefault(key);
+
+        private void Sample(string[] keys)
+        {
+            _mon.UpdateAll();
+            _pending.Clear();
+            foreach (string key in keys)
+                _pending[key] = _mon.Get(key);
+        }
+
+        private readonly AdaptiveAppearance _appearance;
+        private (float Scale, float Text) _sizing;
+
+        private (float Scale, float Text) CurrentSizing() =>
+            AdaptiveAppearance.Sizing(_cfg, Screen.FromControl(_form).WorkingArea, _form.DeviceDpi / 96f);
+
+        internal void DisplayChanged()
+        {
+            if (CurrentSizing() != _sizing)
+            {
+                ApplyTheme(_cfg.Skin, true);
+                MainForm.EnsureVisibleAndSavePos();
+            }
+            else
+            {
+                _layoutDirty = true;
+                _appearance.Reset();
+            }
+        }
+
         private readonly System.Windows.Forms.Timer _timer;
 
         private UILayout _layout;
         private bool _layoutDirty = true;
         private bool _dragging = false;
-        private string _lastLayoutSignature = "";
 
+        private Dictionary<string, MetricItem> _canvasValues = new();
         private List<GroupLayoutInfo> _groups = new();
         private List<Column> _hxColsHorizontal = new();
         private List<Column> _hxColsTaskbar = new();
@@ -34,12 +74,14 @@ namespace LiteMonitor
         public bool IsLayoutHorizontal => _hxLayout != null;
 
         public List<Column> GetTaskbarColumns() => _hxColsTaskbar;
-        public List<GroupLayoutInfo> GetMainGroups() => _groups;
+        private List<GroupLayoutInfo> _taskbarDetails = [];
+        internal List<GroupLayoutInfo> GetTaskbarDetails() => _taskbarDetails;
 
         public UIController(Settings cfg, Form form)
         {
             _cfg = cfg;
             _form = form;
+            _appearance = new AdaptiveAppearance(form, cfg);
             _mon = new HardwareMonitor(cfg);
 
             _layout = new UILayout(ThemeManager.Current);
@@ -49,14 +91,8 @@ namespace LiteMonitor
             _timer.Start();
 
             ApplyTheme(_cfg.Skin);
-        }
-
-        public float GetCurrentDpiScale()
-        {
-            using (Graphics g = _form.CreateGraphics())
-            {
-                return g.DpiX / 96f;
-            }
+            if (_form.IsHandleCreated) _form.BeginInvoke(Tick);
+            else _form.Shown += (_, _) => Tick();
         }
 
         public void ApplyTheme(string name, bool retainData = false)
@@ -65,13 +101,12 @@ namespace LiteMonitor
             var oldTheme = ThemeManager.Current;
 
             // 2. 清理全局画刷缓存 (这不会影响 ThemeManager 的字体了，因为解耦了)
-            UIRenderer.ClearCache();
-            UIUtils.ClearBrushCache();
+            ThemeManager.ClearCaches();
 
             // 3. 加载新主题 (Current 指向新对象，包含全新的字体)
             // 如果主题名相同且要求保留数据，可以考虑跳过 Load，但为了应用 Scale 还是重新 Load 比较稳妥
             // 或者优化：ThemeManager.Load 内部判断是否已加载
-            ThemeManager.Load(name);
+            ThemeManager.Load(name, _cfg.SmartStyle);
             var t = ThemeManager.Current;
 
             // 4. 安全释放旧主题的字体
@@ -82,20 +117,11 @@ namespace LiteMonitor
             }
 
             // ... 后续缩放逻辑保持不变 ...
-            float dpiScale = GetCurrentDpiScale();   
-            float userScale = (float)_cfg.UIScale;    
-            float finalScale = dpiScale * userScale;
-
-            t.Scale(dpiScale, userScale); // Scale 内部现在会自动清理旧缩放字体
-
-            // ... 边距修复逻辑 ...
-            if (!_cfg.HorizontalMode)
-            {
-                t.Layout.Width = (int)(_cfg.PanelWidth * finalScale);
-                _form.ClientSize = new Size(t.Layout.Width, _form.ClientSize.Height);
-            }
-
-            TaskbarRenderer.ReloadStyle(_cfg);
+            float dpiScale = _form.DeviceDpi / 96f;
+            _sizing = CurrentSizing();
+            float finalScale = dpiScale * _sizing.Scale;
+            t.Scale(dpiScale, _sizing.Scale, _sizing.Text);
+            t.Layout.Width = (int)(_cfg.PanelWidth * finalScale);
 
             _layout = new UILayout(t);
             _hxLayout = null;
@@ -110,12 +136,13 @@ namespace LiteMonitor
                 // [Safety Check] Even if retaining data, ensure we have content.
                 // This handles cases where we switch modes but data wasn't built for that mode yet.
                 if (_groups.Count == 0) BuildMetrics();
-                if (_hxColsHorizontal.Count == 0) BuildHorizontalColumns();
+                if (_cfg.HorizontalMode && _hxColsHorizontal.Count == 0) BuildHorizontalColumns();
             }
             
             _layoutDirty = true;
 
             _form.BackColor = ThemeManager.ParseColor(t.Color.Background);
+            _appearance.Reset();
 
             _timer.Interval = Math.Max(80, _cfg.RefreshMs);
             _form.Invalidate();
@@ -131,12 +158,31 @@ namespace LiteMonitor
             _form.Update();
         }
 
-        public void SetDragging(bool dragging) => _dragging = dragging;
+        public void SetDragging(bool dragging)
+        {
+            _dragging = dragging;
+            if (dragging) _appearance.Pause();
+        }
+
+        internal ColorConfig? AutomaticColors => _cfg.SmartStyle ? DisplayTheme.Color : null;
+        internal Theme DisplayTheme => _appearance.Resolve(ThemeManager.Current);
 
         public void Render(Graphics g)
         {
-            var t = ThemeManager.Current;
+            var t = DisplayTheme;
             _layout ??= new UILayout(t);
+
+            if (_cfg.CanvasActive)
+            {
+                float scale = t.Layout.LayoutScale;
+                if (_layoutDirty)
+                {
+                    _layoutDirty = false;
+                    _form.ClientSize = Size.Round(new SizeF(_cfg.Canvas.Width * scale, _cfg.Canvas.Height * scale));
+                }
+                CanvasRenderer.Draw(g, _cfg.Canvas, t, scale, _canvasValues, automatic: _cfg.SmartStyle);
+                return;
+            }
 
             // === 横屏模式 ===
             if (_cfg.HorizontalMode)
@@ -147,7 +193,7 @@ namespace LiteMonitor
                 // 移至 Tick() 中低频检查，避免 Render 高频调用
                 if (_layoutDirty)
                 {
-                    int h = _hxLayout.Build(_hxColsHorizontal);
+                    int h = _hxLayout.Build(_hxColsHorizontal, availableWidth: Screen.FromControl(_form).WorkingArea.Width);
                     // 同样建议横屏模式也使用 ClientSize
                     // _form.Width = ... 
                     // _form.Height = h;
@@ -161,9 +207,8 @@ namespace LiteMonitor
             // === 竖屏模式 ===
             if (_layoutDirty)
             {
-                int h = _layout.Build(_groups);
-                // [修复2补充] 设置高度时也使用 ClientSize，确保高度精准
-                _form.ClientSize = new Size(_form.ClientSize.Width, h);
+                int h = _layout.Build(_groups, _cfg.BarHeight, _cfg.VerticalColumns, Screen.FromControl(_form).WorkingArea.Width);
+                _form.ClientSize = new Size(_layout.PanelWidth, h);
                 _layoutDirty = false;
             }
 
@@ -174,82 +219,81 @@ namespace LiteMonitor
             UIRenderer.Render(g, _groups, t);
         }
 
-        private bool _busy = false;
+        private bool _busy;
+        private bool _disposed;
 
         private async void Tick()
         {
-            if (_dragging || _busy) return;
+            if (_disposed || _busy || (_dragging && !_cfg.LogEnabled)) return;
             _busy = true;
 
             try
             {
-                await Task.Run(() => _mon.UpdateAll());
+                // 计数器读取和硬件访问全部留在采样线程，界面只接收完整的一帧。
+                var keys = _keys;
+                await Task.Run(() => Sample(keys));
+                if (_disposed || _form.IsDisposed || _form.Disposing || keys != _keys) return;
+                (_readings, _pending) = (_pending, _readings);
+                bool calibrated = _calibration.Update(_cfg, _mon.FreshReadings, Environment.TickCount64);
+                _cfg.SaveMaxRecordsIfDue();
+                if (_dashboard) InfoService.Instance.Update();
+                var power = _battery ? MetricUtils.GetPowerStatus() : default;
+                var capacity = (Settings.DetectedRamTotalGB, Settings.DetectedGpuVramTotalGB);
+                bool unitsChanged = power != _power || capacity != _capacity;
+                _power = power;
+                _capacity = capacity;
 
-                // ① 更新竖屏 items
-                foreach (var g in _groups)
-                    foreach (var it in g.Items)
-                    {
-                        // [新增] Dashboard 实时更新
-                        if (it.Key.StartsWith("DASH."))
-                        {
-                             string dashKey = it.Key.Substring(5);
-                             string val = InfoService.Instance.GetValue(dashKey);
-                             it.TextValue = val;
-                        }
-                        else
-                        {
-                            it.Value = _mon.Get(it.Key);
-                            it.TickSmooth(_cfg.AnimationSpeed);
-                        }
-                    }
-
-                // ② 更新横版 / 任务栏 (清理了冗余代码)
-                void UpdateCol(Column col)
+                bool UpdateItem(MetricItem? item)
                 {
-                    void UpdateItem(MetricItem it) 
+                    if (item == null) return false;
+                    if (item.DashboardKey is string key)
                     {
-                        if (it == null) return;
-                        
-                        // [新增] Dashboard 实时更新 (横版/任务栏)
-                        if (it.Key.StartsWith("DASH."))
-                        {
-                             string dashKey = it.Key.Substring(5);
-                             string val = InfoService.Instance.GetValue(dashKey);
-                             it.TextValue = val;
-                        }
-                        else 
-                        {
-                            it.Value = _mon.Get(it.Key);
-                            it.TickSmooth(_cfg.AnimationSpeed);
-                        }
+                        var text = InfoService.Instance.GetValue(key);
+                        if (text == item.TextValue) return false;
+                        item.TextValue = text;
+                        return true;
                     }
-                    UpdateItem(col.Top);
-                    UpdateItem(col.Bottom);
+                    if (calibrated) item.InvalidateFormat();
+                    var value = ReadOnce(item.Key);
+                    bool changed = item.Value != value;
+                    item.Value = value;
+                    float previous = item.DisplayValue;
+                    item.TickSmooth(_cfg.AnimationSpeed);
+                    return calibrated || changed || item.DisplayValue != previous;
                 }
-                
-                foreach (var col in _hxColsHorizontal) UpdateCol(col);
-                foreach (var col in _hxColsTaskbar) UpdateCol(col);
 
-                HardwareHistoryLogger.RecordSnapshot(_cfg, key => _mon.Get(key));
- 
+                bool UpdateColumns(List<Column> columns)
+                {
+                    bool changed = false;
+                    foreach (var col in columns)
+                    {
+                        changed |= UpdateItem(col.Top);
+                        changed |= UpdateItem(col.Bottom);
+                    }
+                    return changed;
+                }
+
+                bool panelChanged = false;
+                foreach (var group in _groups)
+                    foreach (var item in group.Items) panelChanged |= UpdateItem(item);
+                _paintPending |= panelChanged || unitsChanged;
+                if (_cfg.ShowTaskbar)
+                {
+                    bool changed = UpdateColumns(_hxColsTaskbar);
+                    TaskbarUpdated?.Invoke(changed || unitsChanged);
+                }
+
+                if (_cfg.LogEnabled) Log.Record(_cfg, ReadOnce, DateTimeOffset.Now);
                 CheckTemperatureAlert();
 
                 // 驱动 DashboardService 更新
-                InfoService.Instance.Update();
-
-                // [优化] 在数据更新后检查布局签名 (每秒一次)
-                // 只有当充电状态等导致样本变化时，才标记 Dirty
-                if (_cfg.HorizontalMode && _hxLayout != null)
+                if (_cfg.HorizontalMode && _hxLayout?.NeedsLayout() == true) _layoutDirty = true;
+                if ((_paintPending || _layoutDirty) && _form.Visible && !_dragging &&
+                    _form.WindowState != FormWindowState.Minimized && _form is not MainForm { DockedAway: true })
                 {
-                    string currentLayoutSig = _hxLayout.GetLayoutSignature(_hxColsHorizontal);
-                    if (currentLayoutSig != _lastLayoutSignature)
-                    {
-                        _lastLayoutSignature = currentLayoutSig;
-                        _layoutDirty = true;
-                    }
+                    _paintPending = false;
+                    _form.Invalidate();
                 }
-
-                _form.Invalidate();   
             }
             finally
             {
@@ -259,198 +303,84 @@ namespace LiteMonitor
 
         private void BuildMetrics()
         {
-            _groups = new List<GroupLayoutInfo>();
-
-            var activeItems = _cfg.MonitorItems
-                .Where(x => x.VisibleInPanel)
-                // ★★★ 终极排序逻辑 ★★★
-                // 1. 先按 Group 分组，解决 "分裂问题" (物理聚类)
-                .GroupBy(x => x.UIGroup)
-                // 2. 组间排序：使用组内最小的 SortIndex 决定组的位置 (保留用户的整体排序意图)
-                .OrderBy(g => g.Min(x => x.SortIndex))
-                // 3. 组内排序并展平：组内按 SortIndex 排列
-                .SelectMany(g => g.OrderBy(x => x.SortIndex))
-                .ToList();
-
-            if (activeItems.Count == 0) return;
-
-            string currentGroupKey = "";
-            List<MetricItem> currentGroupList = new List<MetricItem>();
-
-            foreach (var cfgItem in activeItems)
-            {
-                string groupKey = cfgItem.UIGroup;
-
-                if (groupKey != currentGroupKey && currentGroupList.Count > 0)
+            _groups = _cfg.MonitorItems.Where(_cfg.OnPanel)
+                .OrderBy(item => item.SortIndex)
+                .GroupBy(item => item.UIGroup)
+                .Select(group => new GroupLayoutInfo(group.Key, group.Select(CreateMetric).ToList())
                 {
-                    var gr = new GroupLayoutInfo(currentGroupKey, currentGroupList);
-                    string gName = LanguageManager.T(UIUtils.Intern("Groups." + currentGroupKey));
-                    if (_cfg.GroupAliases.ContainsKey(currentGroupKey)) gName = _cfg.GroupAliases[currentGroupKey];
-                    
-                    gr.Label = gName;
-                    _groups.Add(gr);
-                    currentGroupList = new List<MetricItem>();
-                }
-
-                currentGroupKey = groupKey;
-
-                string label = LanguageManager.T(UIUtils.Intern("Items." + cfgItem.Key));
-                var item = new MetricItem 
-                { 
-                    Key = cfgItem.Key, 
-                    BoundConfig = cfgItem 
-                };
-                
-                // [修复] 初始化默认 Label (作为 Fallback)
-                // 如果 BoundConfig.UserLabel 有值，Getter 会优先返回它
-                item.Label = label;
-
-                string defShort = LanguageManager.T(UIUtils.Intern("Short." + cfgItem.Key));
-                item.ShortLabel = defShort;
-
-                
-                // ★★★ [新增] Dashboard 数据源绑定 ★★★
-                if (cfgItem.Key.StartsWith("DASH."))
-                {
-                     string dashKey = cfgItem.Key.Substring(5); // DASH.HOST -> HOST
-                     
-                     // 直接从服务获取值，不再依赖 WidgetItem 对象
-                     string val = InfoService.Instance.GetValue(dashKey);
-                     item.TextValue = val;
-                     item.Value = null; // Dashboard 项没有数值，只有文本
-                }
-                else
-                {
-                    float? val = _mon.Get(item.Key);
-                    item.Value = val;
-                    if (val.HasValue) item.DisplayValue = val.Value;
-                }
-
-                currentGroupList.Add(item);
-            }
-
-            if (currentGroupList.Count > 0)
-            {
-                var gr = new GroupLayoutInfo(currentGroupKey, currentGroupList);
-                string gName = LanguageManager.T(UIUtils.Intern("Groups." + currentGroupKey));
-                 if (_cfg.GroupAliases.ContainsKey(currentGroupKey)) gName = _cfg.GroupAliases[currentGroupKey];
-                
-                gr.Label = gName;
-                _groups.Add(gr);
-            }
+                    Label = _cfg.GroupAliases.GetValueOrDefault(group.Key, LanguageManager.GetOriginal("Groups." + group.Key))
+                }).ToList();
+            _canvasValues.Clear();
+            if (_cfg.CanvasActive)
+                foreach (var group in _groups)
+                    foreach (var item in group.Items) _canvasValues[item.Key] = item;
         }
 
         private void BuildHorizontalColumns()
         {
-            _hxColsHorizontal = BuildColumnsCore(forTaskbar: false);
-            _hxColsTaskbar = BuildColumnsCore(forTaskbar: true);
+            // 横向浮窗只重排现有面板项，不再创建一份带任务栏简称的副本。
+            _hxColsHorizontal = _cfg.HorizontalMode
+                ? PackColumns(_groups.SelectMany(group => group.Items), _cfg.HorizontalSingleLine) : [];
+
+            var taskbar = _cfg.ShowTaskbar
+                ? _cfg.MonitorItems.Where(m => m.VisibleInTaskbar).OrderBy(m => m.TaskbarSortIndex).Select(CreateMetric).ToList()
+                : [];
+            _hxColsTaskbar = PackColumns(taskbar, _cfg.TaskbarSingleLine);
+            _taskbarDetails = [];
+            if (_cfg.TaskbarHoverShowAll)
+            {
+                foreach (var item in taskbar)
+                {
+                    string group = item.BoundConfig.UIGroup;
+                    if (_taskbarDetails.Count == 0 || _taskbarDetails[^1].GroupName != group)
+                        _taskbarDetails.Add(new GroupLayoutInfo(group, []));
+                    _taskbarDetails[^1].Items.Add(item);
+                }
+            }
+
+            var keys = new HashSet<string>();
+            _dashboard = _battery = false;
+            foreach (var item in _cfg.MonitorItems)
+            {
+                if (!_cfg.OnPanel(item) && !(_cfg.ShowTaskbar && item.VisibleInTaskbar)) continue;
+                if (item.Key.StartsWith("DASH.", StringComparison.Ordinal)) _dashboard = true;
+                else keys.Add(item.Key);
+                _battery |= item.Key.StartsWith("BAT.", StringComparison.Ordinal);
+            }
+            if (_cfg.AlertTempEnabled) keys.UnionWith(["CPU.Temp", "GPU.Temp", "DISK.Temp", "MOBO.Temp"]);
+            _calibration.Reset();
+            Log.ResetColumns();
+            _keys = keys.ToArray();
         }
 
-        private List<Column> BuildColumnsCore(bool forTaskbar)
+        internal static List<Column> PackColumns(IEnumerable<MetricItem> items, bool singleLine)
         {
-            var cols = new List<Column>();
-
-            // 1. 筛选
-            var query = _cfg.MonitorItems
-                .Where(x => forTaskbar ? x.VisibleInTaskbar : x.VisibleInPanel);
-
-            // 2. 排序 (优化：先按组聚类，防止新插件跑到末尾)
-            bool useTaskbarSort = forTaskbar || _cfg.HorizontalFollowsTaskbar;
-            List<MonitorItemConfig> items;
-
-            if (useTaskbarSort)
+            var columns = new List<Column>();
+            foreach (var item in items)
             {
-                // [Taskbar Mode] Allow cross-group sorting (Flat Sort)
-                // 用户要求：任务栏排序不受分组约束，可以跨组混排
-                items = query
-                    .OrderBy(item => item.TaskbarSortIndex)
-                    .ToList();
+                if (!singleLine && columns.Count > 0 && columns[^1].Bottom == null) columns[^1].Bottom = item;
+                else columns.Add(new Column { Top = item });
             }
-            else
-            {
-                // [Panel Mode] Enforce grouping (Grouped Sort)
-                // 面板模式默认保持分组聚合的视觉习惯
-                items = query
-                    .GroupBy(x => x.UIGroup)
-                    .OrderBy(g => g.Min(item => item.SortIndex))
-                    .SelectMany(g => g.OrderBy(item => item.SortIndex))
-                    .ToList();
-            }
-
-            bool singleLine = (forTaskbar && _cfg.TaskbarSingleLine) || 
-                              (!forTaskbar && _cfg.HorizontalMode && _cfg.HorizontalSingleLine);
-            int step = singleLine ? 1 : 2;
-
-            for (int i = 0; i < items.Count; i += step)
-            {
-                var col = new Column();
-                col.Top = CreateMetric(items[i]);
-
-                if (!singleLine && i + 1 < items.Count)
-                {
-                    col.Bottom = CreateMetric(items[i + 1]);
-                }
-                cols.Add(col);
-            }
-
-            return cols;
+            return columns;
         }
 
         private MetricItem CreateMetric(MonitorItemConfig cfg)
         {
-            var item = new MetricItem 
-            { 
-                Key = cfg.Key,
-                BoundConfig = cfg // [核心修复] 绑定 Config
-            };
-            
-            // Standard initialization
-            // 优先使用用户自定义的 Label/ShortLabel
-            // 如果用户未定义 (null/empty)，则使用语言包中的默认值
-            // 如果用户定义了 " " (空格)，则保留空格 (意味着隐藏标签)
-            
-            string defLabel = LanguageManager.T(UIUtils.Intern("Items." + cfg.Key));
-            item.Label = defLabel; // 设为默认值，BoundConfig 会负责处理覆盖
-
-            string defShort = LanguageManager.T(UIUtils.Intern("Short." + cfg.Key));
-            item.ShortLabel = defShort;
-
-
-            // [新增] Dashboard 数据源绑定
-            if (cfg.Key.StartsWith("DASH."))
+            var item = new MetricItem
             {
-                 string dashKey = cfg.Key.Substring(5);
-                 // 立即尝试获取一次，如果是 Loading 且 NetworkManager 有缓存，则直接更新
-                 // 避免异步等待导致的 "?"
-                 if (dashKey == "IP")
-                 {
-                      string cachedIP = HardwareMonitor.Instance?.GetNetworkIP();
-                      if (!string.IsNullOrEmpty(cachedIP) && cachedIP != "?")
-                      {
-                           InfoService.Instance.InjectIP(cachedIP);
-                      }
-                 }
-                 
-                 string val = InfoService.Instance.GetValue(dashKey);   
-                 item.TextValue = val;
-                 item.Value = null;
-            }
+                Key = cfg.Key, BoundConfig = cfg, Label = cfg.DefaultLabel, ShortLabel = cfg.DefaultShort
+            };
+
+            if (item.DashboardKey is string dashboard)
+                item.TextValue = InfoService.Instance.GetValue(dashboard);
             else
             {
-                InitMetricValue(item);
+                item.Value = ReadOnce(item.Key);
+                item.DisplayValue = item.Value ?? 0;
             }
-            
             return item;
         }
 
-        private void InitMetricValue(MetricItem? item)
-        {
-            if (item == null) return;
-            float? val = _mon.Get(item.Key);
-            item.Value = val;
-            if (val.HasValue) item.DisplayValue = val.Value;
-        }
-        
         private void CheckTemperatureAlert()
         {
             if (!_cfg.AlertTempEnabled) 
@@ -464,19 +394,20 @@ namespace LiteMonitor
             int globalThreshold = _cfg.AlertTempThreshold; 
             int diskThreshold = Math.Min(globalThreshold - 20, 60); 
 
-            List<string> alertLines = new List<string>();
-            string alertTitle = LanguageManager.T("Menu.AlertTemp"); 
+            List<string>? alertLines = null;
 
-            void Check(string key, float? val, int threshold, string label, string msgSuffix = "")
+            void Check(string key, int threshold)
             {
-                if (val.HasValue && val.Value >= threshold)
+                if (ReadOnce(key) is float val && val >= threshold)
                 {
                     if (!_overheatStartTimes.ContainsKey(key))
                         _overheatStartTimes[key] = DateTime.Now;
                     
                     if ((DateTime.Now - _overheatStartTimes[key]).TotalSeconds >= 5)
                     {
-                        alertLines.Add($"{label} {alertTitle}: 🔥{val:F0}°C{msgSuffix}");
+                        var label = LanguageManager.T("Short." + key);
+                        var suffix = key == "DISK.Temp" ? $" (>{threshold}°C)" : "";
+                        (alertLines ??= new()).Add($"{label} {LanguageManager.T("Menu.AlertTemp")}: {val:F0}°C{suffix}");
                     }
                 }
                 else
@@ -486,13 +417,14 @@ namespace LiteMonitor
                 }
             }
 
-            Check("CPU.Temp", _mon.Get("CPU.Temp"), globalThreshold, LanguageManager.T("Short.CPU.Temp"));
-            Check("GPU.Temp", _mon.Get("GPU.Temp"), globalThreshold, LanguageManager.T("Short.GPU.Temp"));
-            Check("MOBO.Temp", _mon.Get("MOBO.Temp"), globalThreshold, LanguageManager.T("Short.MOBO.Temp"));
-            Check("DISK.Temp", _mon.Get("DISK.Temp"), diskThreshold, LanguageManager.T("Short.DISK.Temp"), $" (>{diskThreshold}°C)");
+            Check("CPU.Temp", globalThreshold);
+            Check("GPU.Temp", globalThreshold);
+            Check("MOBO.Temp", globalThreshold);
+            Check("DISK.Temp", diskThreshold);
 
-            if (alertLines.Count > 0)
+            if (alertLines != null)
             {
+                string alertTitle = LanguageManager.T("Menu.AlertTemp");
                 string thresholdText = (alertLines.Count == 1 && alertLines[0].StartsWith("DISK")) 
                     ? $"(>{diskThreshold}°C)" 
                     : $"(>{globalThreshold}°C)";
@@ -506,8 +438,11 @@ namespace LiteMonitor
         }
         public void Dispose()
         {
+            _disposed = true;
             _timer.Stop();
             _timer.Dispose();
+            _appearance.Dispose();
+            Log.Clear();
             _mon.Dispose();
         }
     }

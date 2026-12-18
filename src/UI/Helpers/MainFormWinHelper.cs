@@ -2,11 +2,10 @@ using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
-using System.Threading.Tasks;
 using System.Windows.Forms;
-using LiteMonitor.src.Core;
+using SlimMonitor.src.Core;
 
-namespace LiteMonitor.src.UI.Helpers
+namespace SlimMonitor.src.UI.Helpers
 {
     /// <summary>
     /// 主窗口底层助手 (Windows Helper)
@@ -26,29 +25,16 @@ namespace LiteMonitor.src.UI.Helpers
             _form.FormBorderStyle = FormBorderStyle.None;
             _form.ShowInTaskbar = false;
             _form.TopMost = topMost;
-
-
-            
-            // 解决 DoubleBuffered 访问权限问题
-            typeof(Control).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
-                ?.SetValue(_form, true, null);
-
-            // 原始逻辑还原：
-            // 在原始代码中，Opacity 是在构造函数末尾启动异步任务来渐变的
-            // 而不是在 InitializeStyle 这种早期阶段直接设为 0
-            // 这里的 Opacity = 0 会导致窗体在 OnShown 之前就是透明的，
-            // 但如果 SetStyle(ControlStyles.SupportsTransparentBackColor, true) 还没生效或冲突
-            // 可能会导致这一瞬间的绘制异常（如黑色闪烁）
-            // 
-            // 修正：删除这里的 _form.Opacity = 0; 
-            // 改回完全依赖 StartFadeIn 方法来控制，并且那个方法是在 OnShown 之后调用的
-            
             ApplyRoundedCorners();
             if (clickThrough) SetClickThrough(true);
 
-            // 绑定 Resize 事件以自动重绘圆角
-            _form.Resize += (_, __) => ApplyRoundedCorners();
         }
+
+        // ShowDialog 会临时禁用原生窗口，此时 WinForms 的 Enabled 仍可能为 true。
+        public bool CanInteract => _form.IsHandleCreated && !_form.IsDisposed && IsWindowEnabled(_form.Handle);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowEnabled(IntPtr handle);
 
         public bool IsTopMostStyleApplied()
         {
@@ -91,32 +77,34 @@ namespace LiteMonitor.src.UI.Helpers
             catch { }
         }
 
-        // =================================================================
-        // 透明度渐变
-        // =================================================================
-        public void StartFadeIn(double targetOpacity)
+        public bool IsCovered()
         {
-            targetOpacity = Math.Clamp(targetOpacity, 0.1, 1.0);
-            _ = Task.Run(async () =>
+            const int GW_HWNDPREV = 3;
+            const int DWMWA_CLOAKED = 14;
+            var bounds = _form.Bounds;
+            var window = _form.Handle;
+            // 仅检查浮窗上方的窗口。限制遍历次数，避免窗口顺序在检查中变化导致循环。
+            for (int i = 0; i < 32; i++)
             {
-                try
-                {
-                    double current = 0;
-                    while (current < targetOpacity)
-                    {
-                        await Task.Delay(16).ConfigureAwait(false);
-                        _form.BeginInvoke(new Action(() => 
-                        {
-                            current += 0.05;
-                            if (current > targetOpacity) current = targetOpacity;
-                            _form.Opacity = current;
-                        }));
-                        if (current >= targetOpacity) break;
-                    }
-                }
-                catch { }
-            });
+                window = GetWindow(window, GW_HWNDPREV);
+                if (window == IntPtr.Zero) break;
+                if (!IsWindowVisible(window) || IsIconic(window) ||
+                    !NativeMethods.GetWindowRect(window, out var rect) ||
+                    !bounds.IntersectsWith(Rectangle.FromLTRB(rect.left, rect.top, rect.right, rect.bottom))) continue;
+                GetWindowThreadProcessId(window, out uint pid);
+                if (pid == Environment.ProcessId) continue;
+                if ((GetWindowLong(window, GWL_EXSTYLE) & WS_EX_TRANSPARENT) != 0) continue;
+                if (DwmGetWindowAttribute(window, DWMWA_CLOAKED, out int hidden, sizeof(int)) == 0 && hidden != 0) continue;
+                return true;
+            }
+            return false;
         }
+
+        [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, int command);
+        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+        [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+        [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
 
         // =================================================================
         // 鼠标穿透
@@ -146,7 +134,7 @@ namespace LiteMonitor.src.UI.Helpers
                 if (isWin11)
                 {
                     _form.Region = null;
-                    int preference = DWMWCP_ROUND;
+                    int preference = ThemeManager.Current.Layout.CornerRadius <= 0 ? 1 : DWMWCP_ROUND;
                     DwmSetWindowAttribute(_form.Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref preference, sizeof(int));
                     int borderColor = DWMWA_COLOR_NONE;
                     DwmSetWindowAttribute(_form.Handle, DWMWA_BORDER_COLOR, ref borderColor, sizeof(int));

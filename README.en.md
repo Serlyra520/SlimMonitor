@@ -1,186 +1,62 @@
-[中文文档](./README.md)
+<p align="center">
+  <img src="resources/screenshots/header.svg" alt="SlimMonitor — Windows hardware monitor" width="100%">
+</p>
 
-# <img src="./resources/screenshots/logo.png"  width="28" style="vertical-align: middle; margin-top: -4px;" /> LiteMonitor
+<p align="center">
+  <a href="README.md">简体中文</a>　|　<strong>English</strong>　|　<a href="https://github.com/Serlyra520/SlimMonitor/releases/latest">Latest release</a>　|　<a href="https://github.com/Serlyra520/SlimMonitor/issues">Report an issue</a>
+</p>
 
-A lightweight and fully customizable **Windows hardware monitor** — track CPU, GPU, memory, disk, and network statistics in real time.
+**SlimMonitor** puts live hardware readings on the Windows desktop and taskbar. Keep an eye on temperatures, power and frame rates, or press **Ctrl + F1** to hide the overlay. Open the monitor log to compare two readings at the same point in time.
 
-> 🟢 **Download latest version:**  
-> [📦 GitHub Releases → LiteMonitor Latest](https://github.com/Diorser/LiteMonitor/releases/latest)  
-> [⏬ Download Website](https://litemonitor.cn/)
+![Adaptive layout on light, dark and mixed backgrounds with sample data](resources/screenshots/smart-style.png)
 
-LiteMonitor is a modern **Windows desktop system monitoring tool**.  
-It supports horizontal/vertical display, multiple languages, theme switching, transparency, adaptive DPI scaling, and three-level color alerts — in a clean and highly configurable interface.
+## Download
 
+Windows 10 or 11 x64. Installation and monitoring require administrator privileges.
 
-![LiteMonitor Main UI](./resources/screenshots/overview.png)
-###  🟢 **Horizontal Mode / Taskbar Display**
-![LiteMonitor Horizontal](./resources/screenshots/overview3.png)
+| Package | Best for | Runtime |
+| --- | --- | --- |
+| [Light installer](https://github.com/Serlyra520/SlimMonitor/releases/latest/download/SlimMonitor-Setup-x64.exe) | Most PCs and upgrades | Checks for the .NET 8 Desktop Runtime |
+| [Offline installer](https://github.com/Serlyra520/SlimMonitor/releases/latest/download/SlimMonitor-Setup-Offline-x64.exe) | Offline PCs | Included |
+| [Portable ZIP](https://github.com/Serlyra520/SlimMonitor/releases/latest/download/SlimMonitor-win-x64.zip) | Running from a writable folder | [.NET 8 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/8.0) |
 
-###  🟢 **New Network Speed Test Feature**
-![LiteMonitor Network Speed Test](./resources/screenshots/overview4.png)  👉 ![LiteMonitor 菜单](./resources/screenshots/overview6.png) ![LiteMonitor 菜单](./resources/screenshots/overview5.png)
+> [!IMPORTANT]
+> **Upgrading from LiteMonitor**　Export any samples you want to keep, then exit the old app from the tray. Either installer replaces compatible, registered LiteMonitor builds previously distributed by this project. Launch SlimMonitor once to migrate settings, custom themes and startup preferences. The original data stays in place.
 
-###  🟢 **New Theme Editor**
-![LiteMonitor Theme Editor](./resources/screenshots/overview2.jpg)
+The installed app runs from `%ProgramFiles%\SlimMonitor`. The first time it creates `%LOCALAPPDATA%\SlimMonitor`, it copies settings and history files from `%LOCALAPPDATA%\LiteMonitor`. Existing SlimMonitor data is preserved. Legacy history is kept as files and does not appear in the session log.
 
----
+For portable use, extract the entire archive and run `SlimMonitor.exe`. To migrate a portable copy, turn off its automatic startup, quit and copy `settings.json`, `TrafficHistory.json` and your custom themes under `resources\themes` into the new folder. Re-enable automatic startup if needed.
 
-# 🖥️ Monitoring Features
+## Set up your overlay
 
-| Category | Metrics |
-|-----------|----------|
-| 💻 **CPU** | Real-time usage & temperature (multi-core average + peak). |
-| 🎮 **GPU** | GPU usage, temperature, VRAM usage; supports NVIDIA / AMD / Intel. |
-| 💾 **Memory** | RAM usage overview in percentage. |
-| 📀 **Disk** | Read/Write throughput (KB/s, MB/s). Auto/manual disk selection supported. |
-| 🌐 **Network** | Upload/Download speed with adaptive unit formatting. Auto/manual NIC selection supported. |
+Right-click the desktop overlay, tray icon or taskbar monitor to open **Settings**.
 
----
+- **Auto layout** groups readings vertically or arranges them in a horizontal strip with one or two rows. Use **Free layout** to position and resize individual readings.
+- **Taskbar** has its own labels, units and order. Enter a single space to hide a label or unit. Clear the field to restore its default.
+- **Smart style** adapts the overlay to the background. Turn it off to select a theme, adjust opacity or edit the theme. The overlay shortcut can be changed or disabled in **Main Panel**.
 
-# Product Features
+![Overlay settings](resources/screenshots/settings-en.png)
 
-| Feature | Description |
-|--------|-------------|
-| 🎨 **Theme Customization** | JSON-defined colors, fonts, spacing, corner radius. New Theme System v2 with cleaner structure & scaling logic. |
-| 🟥🟨🟩 **Three-Level Color Alerts** | Bars and values change colors based on thresholds; network/disk have independent logic. |
-| 🌍 **Multilingual UI** | Supports 8 languages (ZH/EN/JA/KO/FR/DE/ES/RU). Switching languages updates UI instantly. |
-| 📊 **Show/Hide Metrics** | Toggle CPU/GPU/VRAM/MEM/NET/DISK modules individually. |
-| 🧮 **Horizontal Mode** | Brand-new two-row layout with per-column dynamic width, smart unit formatting, and automatic panel width calculation. |
-| 📏 **Adjustable Panel Width** | Change width from menu; layout refreshes instantly. |
-| 🔠 **UI Scaling (UIScale)** | Full DPI + user-defined scaling support; fonts and layout resize proportionally. |
-| 🎞️ **Smooth Animations** | Numeric values transition smoothly; speed configurable. |
-| 🪟 **Window Features** | Rounded corners, transparency, high-quality text rendering, always-on-top. |
-| 🧭 **Auto Hide on Screen Edge** | Automatically collapses when docked to edges; reappears on mouse hover. Multi-monitor aware. |
-| 🧲 **Clamp to Screen** | Prevents window from being dragged outside visible screen area. |
-| 👆 **Click-Through Mode** | Allows mouse interactions to pass through the window. |
-| 🎨 **Instant Theme/Language Switching** | No restart required; UI updates immediately. |
-| 🔍 **Smart Value Formatting** | Automatic unit conversion, adaptive decimals; horizontal mode removes `/s`, trims decimals for large values. |
-| 🔄 **Auto Update Check** | Silent background check on startup; popup only when triggered manually. |
-| 🚀 **Auto Startup** | Uses Windows Task Scheduler (supports elevated run). |
-| 📂 **Persistent Settings** | All preferences saved to `settings.json` in real time. |
+## Choose metrics and review trends
 
----
+Use **Monitor Items → Metric library** to add sensors, storage readings, memory counters, battery health, network latency or per-process usage. Availability depends on your hardware and drivers. Some CPU temperatures require PawnIO. Check its status under **System** and restart SlimMonitor after installation.
 
-## 📦 Installation
+FPS, frame time, 1% Low and 0.1% Low use Windows graphics events. The active foreground process takes priority when it renders continuously. Otherwise the busiest rendering window may be selected, including animated wallpapers.
 
-1. Download from [GitHub Releases](https://github.com/Diorser/LiteMonitor/releases)
-2. Extract and run `LiteMonitor.exe`
-3. The app automatically loads the correct theme & language
+![CPU and GPU load comparison with sample data](resources/screenshots/log-en.png)
 
----
+Choose **Monitor log → Start recording** from the context menu. Select another metric with matching units to compare it on the same chart. Click the graph to pin a point, use the arrow keys to navigate and press Esc to release it.
 
-## 🌐 Multilingual Support
+Recording is off by default. Closing the log window keeps recording active. Samples stay in memory until exit. **Export to CSV or LOG before quitting.** Change the interval, buffer size and retention period under **System → Monitor log**. At either limit the oldest samples are removed.
 
-Language files are stored in `/resources/lang/`:
+## Updates
 
-| Language | File |
-|-----------|------|
-| Chinese (Simplified) | `zh.json` |
-| English | `en.json` |
-| Japanese | `ja.json` |
-| Korean | `ko.json` |
-| French | `fr.json` |
-| German | `de.json` |
-| Spanish | `es.json` |
-| Russian | `ru.json` |
+SlimMonitor checks this repository for a new stable release once a day by default. Disable automatic checks under **System** or check manually in **About**. Click the notification to visit GitHub. Downloads and installation are manual.
 
----
+## Credits
 
-## 🎨 Theme System
+Developed and maintained by [Serlyra](https://github.com/Serlyra520). Forked from [LiteMonitor by Diorser](https://github.com/Diorser/LiteMonitor).
 
-Themes are stored under `/resources/themes/` as JSON files.
+[Build guide](docs/build.md)　[MIT License](LICENSE)　[Third-party components](resources/licenses/Components.txt)　[Manrope font license](resources/licenses/Manrope.txt)
 
-Example:
-```json
-{
-  "name": "DarkFlat_Classic",
-  "layout": { "rowHeight": 40, "cornerRadius": 10 },
-  "color": {
-    "background": "#202225",
-    "textPrimary": "#EAEAEA",
-    "barLow": "#00C853"
-  }
-}
-```
-
-**Theme System v2 Improvements:**
-- Unified layout fields  
-- Separate scaling for layout (DPI×UIScale) and fonts (UIScale only)  
-- Cleaner JSON structure, easier for custom themes  
-
----
-
-## ⚙️ Settings (settings.json)
-
-| Field | Description |
-|--------|-------------|
-| `Skin` | Current theme name |
-| `PanelWidth` | Panel width (works in both modes) |
-| `UIScale` | User interface scaling factor |
-| `Opacity` | Window opacity (0.1–1.0) |
-| `Language` | Active language |
-| `TopMost` | Always-on-top |
-| `AutoStart` | Run at system startup |
-| `AutoHide` | Enable auto-hide on screen edges |
-| `ClampToScreen` | Prevent dragging window outside visible screen |
-| `ClickThrough` | Allow mouse pass-through |
-| `RefreshMs` | Refresh interval |
-| `AnimationSpeed` | Smooth animation speed |
-| `HorizontalMode` | Horizontal/Vertical display |
-| `PreferredNetwork` | Manual NIC selection (empty = auto) |
-| `PreferredDisk` | Manual disk selection (empty = auto) |
-| `Enabled` | Toggles for CPU/GPU/MEM/NET/DISK modules |
-
----
-
-## 🧩 Architecture Overview
-
-| File | Responsibility |
-|------|----------------|
-| `MainForm_Transparent.cs` | Window behavior, drag, menus, auto-hide, transparency |
-| `UIController.cs` | Theme loading, DPI/UIScale scaling, layout rebuilds, rendering |
-| `UIRenderer.cs` | Vertical-mode rendering (groups, bars, texts) |
-| `HorizontalRenderer.cs` | Horizontal-mode rendering (two-row layout) |
-| `UILayout.cs` | Dynamic vertical layout calculation |
-| `HorizontalLayout.cs` | Column width and total panel width calculation |
-| `ThemeManager.cs` | Load themes, parse colors, build fonts |
-| `LanguageManager.cs` | Localization loader with flattened key access |
-| `HardwareMonitor.cs` | Collects CPU/GPU/MEM/NET/DISK data; smart device auto-selection |
-| `AutoStart.cs` | Manages Windows Task Scheduler startup task |
-| `UpdateChecker.cs` | GitHub + China mirror version checking |
-| `AboutForm.cs` | About dialog |
-
----
-
-## 🛠️ Build Instructions
-
-### Requirements
-- Windows 10 / 11  
-- .NET 8 SDK  
-- Visual Studio 2022 / JetBrains Rider
-
-### Build
-```bash
-git clone https://github.com/Diorser/LiteMonitor.git
-cd LiteMonitor
-dotnet build -c Release
-```
-
-Output:
-```
-/bin/Release/net8.0-windows/LiteMonitor.exe
-```
-
----
-
-## 📄 License
-Released under the **MIT License** (free for personal & commercial use).
-
----
-
-## 💬 Contact
-**Author:** Diorser  
-**GitHub:** https://github.com/Diorser/LiteMonitor
-
----
-
-<!-- SEO Keywords: Windows hardware monitor, system monitor, desktop performance widget, traffic monitor alternative, CPU GPU temperature monitor, open-source hardware monitor, lightweight system widget, memory and network usage tracker -->
+© 2026 Serlyra / SlimMonitor　　© 2025 Diorser / LiteMonitor Project

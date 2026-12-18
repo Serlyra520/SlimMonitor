@@ -4,16 +4,16 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
-using LiteMonitor.src.Core;
+using SlimMonitor.src.Core;
 
-namespace LiteMonitor
+namespace SlimMonitor
 {
     public static class SettingsHelper
     {
         // Cache path
-        private static readonly string _cachedPath = Path.Combine(AppContext.BaseDirectory, "settings.json");
-        private static readonly string _backupPath = Path.Combine(AppContext.BaseDirectory, "settings.json.bak");
-        private static readonly string _tempPath = Path.Combine(AppContext.BaseDirectory, "settings.json.tmp");
+        private static readonly string _cachedPath = Path.Combine(AppPaths.Data, "settings.json");
+        private static readonly string _backupPath = Path.Combine(AppPaths.Data, "settings.json.bak");
+        private static readonly string _tempPath = Path.Combine(AppPaths.Data, "settings.json.tmp");
         private static readonly object _ioLock = new object();
         public static string FilePath => _cachedPath;
 
@@ -28,9 +28,15 @@ namespace LiteMonitor
             Settings s;
             lock (_ioLock)
             {
-                s = TryLoadFile(FilePath) ?? TryLoadFile(_backupPath) ?? new Settings();
+                s = TryLoadFile(FilePath) ?? TryLoadFile(_backupPath) ?? new Settings { Language = "zh" };
             }
 
+            if (AppPaths.Installed && s.AutoStart && Environment.ProcessPath is string path)
+                s.AutoStart = src.SystemServices.AutoStart.RestoreInstalled(path);
+
+            s.Language = LanguageManager.Normalize(s.Language);
+            s.Skin = ThemeManager.ResolveName(s.Skin);
+            HardwareCalibration.Normalize(s);
             if (s.GroupAliases == null) s.GroupAliases = new Dictionary<string, string>();
 
             // 1. Check if new install
@@ -71,8 +77,20 @@ namespace LiteMonitor
                 s.TaskbarPresetStyle = (Math.Abs(s.TaskbarFontSize - Settings.DEFAULT_TB_SIZE_REGULAR) < 0.1f) ? 0 : 1;
             }
 
+            if (s.MainFormDoubleClickAction is < 0 or > 3) s.MainFormDoubleClickAction = 0;
+            if (s.TaskbarDoubleClickAction is < 0 or > 3) s.TaskbarDoubleClickAction = 0;
             s.InternAllStrings();
-            
+            var keys = s.MonitorItems.Select(m => m.Key).ToHashSet();
+            CanvasLayout Restore(CanvasLayout? layout)
+            {
+                layout?.Items?.RemoveAll(item => item == null || !keys.Contains(item.Key));
+                if (layout?.Items is not { Count: > 0 }) return new CanvasLayout();
+                layout.Fit();
+                return layout;
+            }
+            s.DefaultCanvas = Restore(s.DefaultCanvas);
+            s.CanvasPresets.Remove("");
+            foreach (var name in s.CanvasPresets.Keys.ToArray()) s.CanvasPresets[name] = Restore(s.CanvasPresets[name]);
             return s;
         }
 
@@ -155,58 +173,41 @@ namespace LiteMonitor
 
         public static void InitDefaultItems(this Settings settings)
         {
-            settings.MonitorItems = new List<MonitorItemConfig>
-            {
-                // [1xx] Dashboard Items
-                // [Taskbar] DASH items should appear at the END by default (SortIndex > 800)
-                new MonitorItemConfig { Key = "DASH.HOST", SortIndex = 101, TaskbarSortIndex = 1100, VisibleInPanel = false, TaskbarLabel = " " },
-                new MonitorItemConfig { Key = "DASH.Time", SortIndex = 102, TaskbarSortIndex = 1200, VisibleInPanel = false, TaskbarLabel = " " },
-                new MonitorItemConfig { Key = "DASH.Uptime", SortIndex = 103, TaskbarSortIndex = 1300, VisibleInPanel = true, TaskbarLabel = " " },
-                new MonitorItemConfig { Key = "DASH.IP",   SortIndex = 104, TaskbarSortIndex = 1400, VisibleInPanel = false, TaskbarLabel = " " },
-               
-                // [2xx] CPU
-                new MonitorItemConfig { Key = "CPU.Load",  SortIndex = 201, VisibleInPanel = true, VisibleInTaskbar = true },
-                new MonitorItemConfig { Key = "CPU.Temp",  SortIndex = 202, VisibleInPanel = true, VisibleInTaskbar = true },
-                new MonitorItemConfig { Key = "CPU.Clock", SortIndex = 203, VisibleInPanel = false },
-                new MonitorItemConfig { Key = "CPU.Power", SortIndex = 204, VisibleInPanel = false },
-                // [New] CPU Voltage
-                new MonitorItemConfig { Key = "CPU.Voltage", SortIndex = 205, VisibleInPanel = false },
-                new MonitorItemConfig { Key = "CPU.Fan",   SortIndex = 206, VisibleInPanel = false },
-                new MonitorItemConfig { Key = "CPU.Pump",  SortIndex = 207, VisibleInPanel = false },
-
-                // [3xx] GPU
-                new MonitorItemConfig { Key = "GPU.Load",  SortIndex = 301, VisibleInPanel = true, VisibleInTaskbar = true },
-                new MonitorItemConfig { Key = "GPU.Temp",  SortIndex = 302, VisibleInPanel = true },
-                new MonitorItemConfig { Key = "GPU.Clock", SortIndex = 303, VisibleInPanel = false },
-                new MonitorItemConfig { Key = "GPU.Power", SortIndex = 304, VisibleInPanel = false },
-                new MonitorItemConfig { Key = "GPU.Fan",   SortIndex = 305, VisibleInPanel = false },
-                new MonitorItemConfig { Key = "GPU.VRAM",  SortIndex = 306, VisibleInPanel = true },
-
-                // [4xx] HOST (MEM, FPS, MOBO, DISK Temp, CASE Fan)
-                new MonitorItemConfig { Key = "MEM.Load",  SortIndex = 401, VisibleInPanel = true, VisibleInTaskbar = true },
-                new MonitorItemConfig { Key = "FPS",       SortIndex = 402, VisibleInPanel = false },
-                new MonitorItemConfig { Key = "MOBO.Temp", SortIndex = 403, VisibleInPanel = false },
-                new MonitorItemConfig { Key = "DISK.Temp", SortIndex = 404, VisibleInPanel = false },
-                new MonitorItemConfig { Key = "CASE.Fan",  SortIndex = 405, VisibleInPanel = false },
-                
-                // [5xx] BATTERY (New Group)
-                new MonitorItemConfig { Key = "BAT.Percent", SortIndex = 501, VisibleInPanel = false, VisibleInTaskbar = false },
-                new MonitorItemConfig { Key = "BAT.Power",   SortIndex = 502, VisibleInPanel = false },
-                new MonitorItemConfig { Key = "BAT.Voltage", SortIndex = 503, VisibleInPanel = false },
-                new MonitorItemConfig { Key = "BAT.Current", SortIndex = 504, VisibleInPanel = false },
-
-                // [6xx] DISK IO
-                new MonitorItemConfig { Key = "DISK.Read", SortIndex = 601, VisibleInPanel = true },
-                new MonitorItemConfig { Key = "DISK.Write",SortIndex = 602, VisibleInPanel = true },
-
-                // [7xx] NET
-                new MonitorItemConfig { Key = "NET.Up",    SortIndex = 701, VisibleInPanel = true, VisibleInTaskbar = true },
-                new MonitorItemConfig { Key = "NET.Down",  SortIndex = 702, VisibleInPanel = true, VisibleInTaskbar = true },
-
-                // [8xx] DATA
-                new MonitorItemConfig { Key = "DATA.DayUp",  SortIndex = 801, VisibleInPanel = true },
-                new MonitorItemConfig { Key = "DATA.DayDown",SortIndex = 802, VisibleInPanel = true },
-            };
+            settings.MonitorItems =
+            [
+                new() { Key = "DASH.HOST", SortIndex = 7, TaskbarSortIndex = 1100, VisibleInPanel = false, TaskbarLabel = " " },
+                new() { Key = "DASH.Time", SortIndex = 8, TaskbarSortIndex = 1200, VisibleInPanel = false, TaskbarLabel = " " },
+                new() { Key = "DASH.Uptime", SortIndex = 9, TaskbarSortIndex = 1300, VisibleInPanel = false, TaskbarLabel = " " },
+                new() { Key = "DASH.IP", SortIndex = 10, TaskbarSortIndex = 1400, VisibleInPanel = false, TaskbarLabel = " " },
+                new() { Key = "CPU.Load", SortIndex = 0, TaskbarSortIndex = 201, VisibleInPanel = true, VisibleInTaskbar = true },
+                new() { Key = "CPU.Temp", SortIndex = 1, TaskbarSortIndex = 202, VisibleInPanel = true, VisibleInTaskbar = true },
+                new() { Key = "CPU.Clock", SortIndex = 2, TaskbarSortIndex = 203, VisibleInPanel = false },
+                new() { Key = "CPU.Power", SortIndex = 3, TaskbarSortIndex = 204, VisibleInPanel = true },
+                new() { Key = "CPU.Voltage", SortIndex = 4, TaskbarSortIndex = 205, VisibleInPanel = false },
+                new() { Key = "CPU.Fan", SortIndex = 5, TaskbarSortIndex = 206, VisibleInPanel = false },
+                new() { Key = "CPU.Pump", SortIndex = 6, TaskbarSortIndex = 207, VisibleInPanel = false },
+                new() { Key = "GPU.Load", SortIndex = 11, TaskbarSortIndex = 301, VisibleInPanel = true, VisibleInTaskbar = true },
+                new() { Key = "GPU.Temp", SortIndex = 12, TaskbarSortIndex = 302, VisibleInPanel = true },
+                new() { Key = "GPU.Clock", SortIndex = 13, TaskbarSortIndex = 303, VisibleInPanel = false },
+                new() { Key = "GPU.Power", SortIndex = 14, TaskbarSortIndex = 304, VisibleInPanel = true },
+                new() { Key = "GPU.Fan", SortIndex = 15, TaskbarSortIndex = 305, VisibleInPanel = false },
+                new() { Key = "GPU.VRAM", SortIndex = 16, TaskbarSortIndex = 306, VisibleInPanel = true },
+                new() { Key = "MEM.Load", SortIndex = 17, TaskbarSortIndex = 401, VisibleInPanel = true, VisibleInTaskbar = true },
+                new() { Key = "FPS", SortIndex = 18, TaskbarSortIndex = 402, VisibleInPanel = true, UserLabel = "FPS", UnitPanel = "" },
+                new() { Key = "MOBO.Temp", SortIndex = 19, TaskbarSortIndex = 403, VisibleInPanel = false },
+                new() { Key = "DISK.Temp", SortIndex = 20, TaskbarSortIndex = 404, VisibleInPanel = false },
+                new() { Key = "CASE.Fan", SortIndex = 21, TaskbarSortIndex = 405, VisibleInPanel = false },
+                new() { Key = "BAT.Percent", SortIndex = 22, TaskbarSortIndex = 501, VisibleInPanel = false },
+                new() { Key = "BAT.Power", SortIndex = 23, TaskbarSortIndex = 502, VisibleInPanel = false },
+                new() { Key = "BAT.Voltage", SortIndex = 24, TaskbarSortIndex = 503, VisibleInPanel = false },
+                new() { Key = "BAT.Current", SortIndex = 25, TaskbarSortIndex = 504, VisibleInPanel = false },
+                new() { Key = "DISK.Read", SortIndex = 26, TaskbarSortIndex = 601, VisibleInPanel = false },
+                new() { Key = "DISK.Write", SortIndex = 27, TaskbarSortIndex = 602, VisibleInPanel = false },
+                new() { Key = "NET.Up", SortIndex = 28, TaskbarSortIndex = 701, VisibleInPanel = false, VisibleInTaskbar = true },
+                new() { Key = "NET.Down", SortIndex = 29, TaskbarSortIndex = 702, VisibleInPanel = false, VisibleInTaskbar = true },
+                new() { Key = "DATA.DayUp", SortIndex = 30, TaskbarSortIndex = 801, VisibleInPanel = false },
+                new() { Key = "DATA.DayDown", SortIndex = 31, TaskbarSortIndex = 802, VisibleInPanel = false },
+            ];
         }
         // [Sync] 同步到语言设置
         // 作用：将配置中的组别名和监控项标签同步到语言管理器
@@ -223,10 +224,13 @@ namespace LiteMonitor
             {
                 foreach (var item in settings.MonitorItems)
                 {
+                    if (item.Source != null)
+                    {
+                        LanguageManager.SetOverride(item.CachedItemsKey, item.DefaultLabel);
+                        LanguageManager.SetOverride("Short." + item.Key, item.DefaultShort);
+                    }
                     if (!string.IsNullOrEmpty(item.UserLabel))
                         LanguageManager.SetOverride(UIUtils.Intern("Items." + item.Key), item.UserLabel);
-                    if (!string.IsNullOrEmpty(item.TaskbarLabel))
-                        LanguageManager.SetOverride(UIUtils.Intern("Short." + item.Key), item.TaskbarLabel);
                 }
             }
         }
@@ -243,36 +247,8 @@ namespace LiteMonitor
 
         public static void InternAllStrings(this Settings settings)
         {
-            if (settings.MonitorItems != null)
-            {
-                // [Cleanup] Remove Orphaned Items
-                // Optimization: Use StandardKeys whitelist to avoid heavy allocations
-                var whitelist = GetStandardKeys();
-                var keysToRemove = new List<MonitorItemConfig>();
-
-                foreach (var item in settings.MonitorItems)
-                {
-                    if (item == null) continue;
-                    
-                    item.Key = UIUtils.Intern(item.Key);
-                    
-                    // 1. Is it a standard item?
-                    if (whitelist.Contains(item.Key)) continue;
-
-                    // 2. Is it a valid Plugin item? 
-                    // [Safety] 只要是 DASH. 开头，一律保留，防止误删用户自定义的简单插件
-                    if (item.Key.StartsWith("DASH.", StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue; // 保留所有 DASH.*
-                    }
-                    keysToRemove.Add(item);
-                }
-                
-                foreach (var orphan in keysToRemove)
-                {
-                    settings.MonitorItems.Remove(orphan);
-                }
-            }
+            var standardKeys = GetStandardKeys();
+            settings.MonitorItems.RemoveAll(item => item == null || (!standardKeys.Contains(item.Key) && !item.IsExtension));
 
             settings.PreferredDisk = UIUtils.Intern(settings.PreferredDisk);
             settings.LastAutoDisk = UIUtils.Intern(settings.LastAutoDisk);
@@ -296,13 +272,8 @@ namespace LiteMonitor
             var migratedList = temp.MonitorItems;
 
             // 2. 遍历新标准清单，回填用户的个性化设置
-            // 同时构建标准键集合，用于后续过滤
-            var standardKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            
             foreach (var newItem in migratedList)
             {
-                standardKeys.Add(newItem.Key);
-
                 var oldItem = settings.MonitorItems.FirstOrDefault(x => x.Key.Equals(newItem.Key, StringComparison.OrdinalIgnoreCase));
                 if (oldItem != null)
                 {
@@ -317,15 +288,7 @@ namespace LiteMonitor
                 if (newItem.TaskbarSortIndex == 0) newItem.TaskbarSortIndex = newItem.SortIndex;
             }
 
-            // 3. [Fix] 找回插件项：追加 DASH 开头且不在标准列表中的配置
-            // 必须过滤掉 DASH.HOST/DASH.Time 等标准项，否则会重复！
-            migratedList.AddRange(settings.MonitorItems
-                .Where(x => x.Key.StartsWith("DASH.", StringComparison.OrdinalIgnoreCase) && !standardKeys.Contains(x.Key))
-                .Select(x => { 
-                    if (x.TaskbarSortIndex == 0) x.TaskbarSortIndex = x.SortIndex; 
-                    return x; 
-                }));
-
+            migratedList.AddRange(settings.MonitorItems.Where(m => m.IsExtension));
             settings.MonitorItems = migratedList;
         }
 
@@ -452,31 +415,18 @@ namespace LiteMonitor
 
         public static bool IsAnyEnabled(this Settings settings, string keyPrefix)
         {
-            return settings.MonitorItems.Any(x => x.Key.StartsWith(keyPrefix, StringComparison.OrdinalIgnoreCase) && (x.VisibleInPanel || x.VisibleInTaskbar));
+            foreach (var item in settings.MonitorItems)
+                if (item.Key.StartsWith(keyPrefix, StringComparison.OrdinalIgnoreCase) &&
+                    (settings.ShowTaskbar && item.VisibleInTaskbar || settings.OnPanel(item))) return true;
+            return false;
         }
 
-        public static void UpdateMaxRecord(this Settings settings, string key, float val)
+        internal static void SaveMaxRecordsIfDue(this Settings settings)
         {
-            bool changed = false;
-            if (val <= 0 || float.IsNaN(val) || float.IsInfinity(val)) return;
-            
-            if (key.Contains("Clock") && val > 10000) return; 
-            if (key.Contains("Power") && val > 1000) return;
-            if ((key.Contains("Fan") || key.Contains("Pump")) && val > 10000) return;
-
-            if (key == "CPU.Power" && val > settings.RecordedMaxCpuPower) { settings.RecordedMaxCpuPower = val; changed = true; }
-            else if (key == "CPU.Clock" && val > settings.RecordedMaxCpuClock) { settings.RecordedMaxCpuClock = val; changed = true; }
-            else if (key == "GPU.Power" && val > settings.RecordedMaxGpuPower) { settings.RecordedMaxGpuPower = val; changed = true; }
-            else if (key == "GPU.Clock" && val > settings.RecordedMaxGpuClock) { settings.RecordedMaxGpuClock = val; changed = true; }
-            
-            else if (key == "CPU.Fan" && val > settings.RecordedMaxCpuFan) { settings.RecordedMaxCpuFan = val; changed = true; }
-            else if (key == "CPU.Pump" && val > settings.RecordedMaxCpuPump) { settings.RecordedMaxCpuPump = val; changed = true; }
-            else if (key == "GPU.Fan" && val > settings.RecordedMaxGpuFan) { settings.RecordedMaxGpuFan = val; changed = true; }
-            else if (key == "CASE.Fan" && val > settings.RecordedMaxChassisFan) { settings.RecordedMaxChassisFan = val; changed = true; }
-            
-            if (changed && (DateTime.Now - settings.LastAutoSaveTime).TotalSeconds > 30)
+            if (settings.MaxRecordsChanged && (DateTime.Now - settings.LastAutoSaveTime).TotalSeconds > 30)
             {
                 settings.Save();
+                settings.MaxRecordsChanged = false;
                 settings.LastAutoSaveTime = DateTime.Now;
             }
         }
