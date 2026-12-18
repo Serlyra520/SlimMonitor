@@ -71,7 +71,7 @@ def prepare(stage, offline):
             full = {p.relative_to(reference) for p in reference.rglob("*") if p.is_file()}
             removal_macro(f, "RemoveOfflineFiles", full - files)
         # 旧版只清理安装清单中已知的程序文件，保留用户放入目录的其他文件。
-        legacy = {Path(str(p).replace("SlimMonitor", "LiteMonitor")) for p in full if p.name != "LICENSE.txt"}
+        legacy = {Path(str(p).replace("SlimMonitor", "LiteMonitor")) for p in (files if offline else full) if p.name != "LICENSE.txt"}
         removal_macro(f, "RemoveLegacyFiles", legacy)
         # 旧离线包的语言资源与简中共用 DLL 文件名。只删除这些已知文件，保留其他内容。
         runtime = payload if offline else reference
