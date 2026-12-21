@@ -21,15 +21,20 @@ namespace SlimMonitor
         // Global block save lock
         public static volatile bool GlobalBlockSave;
 
+        // 首次启动和重置使用此配置。升级时即使旧文件缺少部分字段，也保留原来的行为。
+        internal static Settings CreateInitial() => new()
+        {
+            ClickThrough = true,
+            LogEnabled = true,
+            Thresholds = { DataDownMB = { Crit = 5096 } }
+        };
+
         public static Settings Load(bool forceReload = false)
         {
-            // Note: The singleton instance management is kept in Settings.Load() facade
-            // or handled by the caller. This method strictly loads from disk/creates default.
-            
             Settings s;
             lock (_ioLock)
             {
-                s = TryLoadFile(FilePath) ?? TryLoadFile(_backupPath) ?? new Settings();
+                s = TryLoadFile(FilePath) ?? TryLoadFile(_backupPath) ?? CreateInitial();
             }
 
             s.Language = LanguageManager.Normalize(s.Language);

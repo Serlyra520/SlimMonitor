@@ -52,7 +52,8 @@ static class Program
 
     static void TestHistory()
     {
-        var cfg = new Settings { Language = "zh" };
+        var cfg = SettingsHelper.CreateInitial();
+        cfg.Language = "zh";
         cfg.InitDefaultItems();
         cfg.MonitorItems.Add(new MonitorItemConfig { Key = "DASH.Weather" });
         cfg.InternAllStrings();
@@ -61,7 +62,7 @@ static class Program
         typeof(Settings).GetField("_instance", BindingFlags.NonPublic | BindingFlags.Static)!.SetValue(null, live);
         cfg.DetectedRamTotalGB = 0;
         Check(MetricUtils.GetUnitStr("MEM.Load", 60, MetricUtils.UnitContext.Panel) == "%", "unknown capacity");
-        Check(!cfg.LogEnabled && cfg.OverlayHotkey == (Keys.Control | Keys.F1), "default log and shortcut");
+        Check(cfg.LogEnabled && cfg.ClickThrough && !cfg.HideTrayIcon && cfg.OverlayHotkey == (Keys.Control | Keys.F1), "default log and shortcut");
         Check(cfg.SmartStyle && !cfg.AutoHorizontal && !cfg.ShowTaskbar && !cfg.AlertTempEnabled &&
             cfg.MonitorItems.Where(m => m.VisibleInPanel).OrderBy(m => m.SortIndex).Select(m => m.Key)
             .SequenceEqual(new[]{"CPU.Load","CPU.Temp","CPU.Power","GPU.Load","GPU.Temp","GPU.Power","GPU.VRAM","MEM.Load","FPS"}), "desktop defaults");

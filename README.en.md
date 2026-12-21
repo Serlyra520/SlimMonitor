@@ -12,7 +12,7 @@
 
 ## Download
 
-Windows 10 or 11 x64. Installation and monitoring require administrator privileges.
+Windows 10 or 11 x64. Installation and monitoring require administrator privileges. Automatic startup is optional in all packages. Enable it under **Settings → System**.
 
 | Package | Best for | Runtime |
 | --- | --- | --- |
@@ -29,7 +29,7 @@ For portable use, extract the entire archive and run `SlimMonitor.exe`. To migra
 
 ## Set up your overlay
 
-Right-click the desktop overlay, tray icon or taskbar monitor to open **Settings**.
+New profiles use **Click Through** by default. Right-click the SlimMonitor tray icon and open **Settings → Main Panel**. Turn off **Click Through** to drag the overlay.
 
 - **Auto layout** groups readings vertically or arranges them in a horizontal strip with one or two rows and optional progress bars. Use **Free layout** to position and resize individual readings.
 - **Taskbar** has its own labels, units and order. Use the eye buttons in **Monitor Items** to hide labels or units without losing custom text. In **Auto layout**, hide group titles for a more compact panel.
@@ -45,11 +45,9 @@ FPS, frame time, 1% Low and 0.1% Low use Windows graphics events. The active for
 
 ![CPU and GPU load comparison with sample data](resources/screenshots/log-en.png)
 
-Choose **Monitor log → Start recording** from the context menu. Select another metric with matching units to compare it on the same chart. Click the graph to pin a point, use the arrow keys to navigate and press Esc to release it.
+Right-click the tray icon and open **Monitor log** to review readings or stop recording. Select another metric with matching units to compare it on the same chart. Click the graph to pin a point, use the arrow keys to navigate and press Esc to release it.
 
-Recording is off by default. Closing the log window keeps recording active. Samples stay in memory until exit. **Export to CSV or LOG before quitting.** Change the interval, buffer size and retention period under **System → Monitor log**. At either limit the oldest samples are removed.
-
-[v0.2 hotfix verification report (Chinese)](https://github.com/Serlyra520/SlimMonitor/blob/master/docs/reports/2026-12-21-v0.2-hotfix.md)
+New profiles start recording in memory by default. Closing the log window keeps recording active. Samples stay in memory until exit. **Export to CSV or LOG before quitting.** Change the interval, buffer size and retention period under **System → Monitor log**. At either limit the oldest samples are removed.
 
 ## Updates
 
