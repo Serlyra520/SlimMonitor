@@ -33,7 +33,7 @@ namespace SlimMonitor.src.Core
         private static DateTime _cachedDate;
         private static string _cachedDateKey = "";
 
-        public static TrafficData Data { get; private set; } = new TrafficData();
+        private static TrafficData Data { get; set; } = new TrafficData();
 
         // 启动时加载
         public static void Load()
@@ -118,7 +118,7 @@ namespace SlimMonitor.src.Core
                 _dirty = false;
                 snapshot = CloneDataUnsafe();
             }
-            return JsonSerializer.Serialize(snapshot, new JsonSerializerOptions { WriteIndented = true });
+            return JsonSerializer.Serialize(snapshot, Options);
         }
 
         private static DailyRecord GetOrCreateTodayRecordUnsafe(string key)
@@ -132,14 +132,41 @@ namespace SlimMonitor.src.Core
             return record;
         }
 
+        internal static Dictionary<string, DailyRecord> Snapshot()
+        {
+            lock (_dataLock) return CloneDataUnsafe().History;
+        }
+
+        internal static void ClearHistory()
+        {
+            lock (_dataLock) { Data.History.Clear(); _dirty = true; }
+            Save();
+        }
+
+        private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
+        private static int _saving;
+        internal static void SaveInBackground()
+        {
+            if (Interlocked.Exchange(ref _saving, 1) != 0) return;
+            _ = Task.Run(() =>
+            {
+                try { Save(); }
+                finally { Volatile.Write(ref _saving, 0); }
+            });
+        }
+
         private static string GetTodayKey()
         {
-            if (DateTime.Today != _cachedDate)
+            lock (_dataLock)
             {
-                _cachedDate = DateTime.Today;
-                _cachedDateKey = UIUtils.Intern(_cachedDate.ToString("yyyy-MM-dd"));
+                var today = DateTime.Today;
+                if (today != _cachedDate)
+                {
+                    _cachedDate = today;
+                    _cachedDateKey = today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                }
+                return _cachedDateKey;
             }
-            return _cachedDateKey;
         }
 
         public static void Save()

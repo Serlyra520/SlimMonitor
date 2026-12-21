@@ -38,17 +38,20 @@ public static class UIFonts
     internal static float ScreenFactor { get; set; } = 1;
     public static Font For(string? text, float size = 9, FontStyle style = FontStyle.Regular)
     {
-        size = MathF.Round(size * ScreenFactor * 2) / 2;
+        size = MathF.Round(Theme.SafeSize(size * ScreenFactor) * 2) / 2;
         bool latin = Manrope != null && (text == null
             ? LanguageManager.CurrentLang == "en"
             : text.AsSpan().IndexOfAnyExceptInRange((char)0, (char)255) < 0);
         var key = (size, style, latin);
-        if (!Faces.TryGetValue(key, out var font))
+        lock (Faces)
         {
-            font = latin ? new Font(Manrope!, size, style) : new Font(Cjk, size, style);
-            Faces[key] = font;
+            if (!Faces.TryGetValue(key, out var font))
+            {
+                font = latin ? new Font(Manrope!, size, style) : new Font(Cjk, size, style);
+                Faces[key] = font;
+            }
+            return font;
         }
-        return font;
     }
 
     public static Font Emphasis(string text, float size = 9) =>

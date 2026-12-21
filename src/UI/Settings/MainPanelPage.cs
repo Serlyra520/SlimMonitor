@@ -14,7 +14,7 @@ namespace SlimMonitor.src.UI.SettingsPage
     {
         public static readonly int[] Widths = { 180, 200, 220, 240, 260, 280, 300, 360, 420, 480, 540, 600, 660, 720, 780, 840, 900, 960, 1020, 1080, 1140, 1200 };
         public static readonly int[] Scales = [200, 175, 150, 125, 100, 90, 85, 80, 75, 70, 60, 50];
-        public static readonly int[] Opacity = [100, 95, 90, 85, 80, 75, 70, 60, 50, 40, 30];
+        public static readonly int[] Opacity = [100, 95, 90, 85, 80, 75, 70, 60, 50, 40, 30, 20, 10];
     }
 
     public class MainPanelPage : GroupedSettingsPage
@@ -106,7 +106,7 @@ namespace SlimMonitor.src.UI.SettingsPage
             }
             var width = layout.AddCombo(this, "Editor.ColumnWidth", PanelOptions.Widths.Select(w => w + " px"),
                 () => Config.PanelWidth + " px", s => Config.PanelWidth = MetricUtils.ParseInt(s));
-            int[] heights = [0, 2, 4, 6, 8];
+            var heights = new[] { 0, 2, 4, 6, 8, Config.BarHeight }.Distinct().Order().ToArray();
             var bars = layout.AddComboIndex(this, "Menu.BarHeight",
                 heights.Select(h => h == 0 ? LanguageManager.T("Menu.Off") : $"{h} px"),
                 () => Array.IndexOf(heights, Config.BarHeight), index => Config.BarHeight = heights[index]);
@@ -163,7 +163,7 @@ namespace SlimMonitor.src.UI.SettingsPage
             var advanced = new LiteSettingsGroup(LanguageManager.T("Editor.Advanced"));
 
             AddDoubleClick(advanced, false);
-            int[] recovery = [0, 1, 2, 5, 10];
+            var recovery = new[] { 0, 1, 2, 5, 10, Config.OverlayRecoverySeconds }.Distinct().Order().ToArray();
             var interval = advanced.AddComboIndex(this, "Menu.OverlayRecovery", recovery.Select(IntervalLabel),
                 () => Array.IndexOf(recovery, Config.OverlayRecoverySeconds), i => Config.OverlayRecoverySeconds = recovery[i]);
             interval.Parent!.Visible = top.Checked;

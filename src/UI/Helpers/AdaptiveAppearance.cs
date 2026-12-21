@@ -119,6 +119,7 @@ internal sealed class AdaptiveAppearance : IDisposable
             _form.Opacity = next.Opacity;
             _form.Invalidate();
         }
+        catch (Exception ex) { DiagnosticsLog.Write("Appearance", ex); }
         finally { _pending = false; }
     }
 

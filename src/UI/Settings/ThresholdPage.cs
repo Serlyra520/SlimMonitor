@@ -32,6 +32,7 @@ namespace SlimMonitor.src.UI.SettingsPage
             grpHardware.AddThreshold(this, LanguageManager.T("Menu.HardwareLoad"), "%", Config.Thresholds.Load);
             grpHardware.AddThreshold(this, LanguageManager.T("Menu.HardwareTemp"), "°C", Config.Thresholds.Temp);
 
+            grpHardware.AddThreshold(this, LanguageManager.T("Items.BAT.Percent"), "%", Config.Thresholds.Battery);
             AddGroupToPage(grpHardware);
 
             // === 3. Network & Disk ===

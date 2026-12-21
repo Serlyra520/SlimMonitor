@@ -39,8 +39,14 @@ namespace SlimMonitor.src.Core
         /// </summary>
         public static (bool AcOnline, bool IsCharging) GetPowerStatus()
         {
+            lock (PowerGate) return ReadPower();
+        }
+
+        private static readonly object PowerGate = new();
+        private static (bool AcOnline, bool IsCharging) ReadPower()
+        {
             long now = Environment.TickCount64;
-            if (now - _lastPowerCheck > 3000) // 3000ms 自动节流
+            if (now - _lastPowerCheck > 500) // 3000ms 自动节流
             {
                 _lastPowerCheck = now;
                 try
@@ -144,8 +150,7 @@ namespace SlimMonitor.src.Core
         private static bool IsPercentUnitOverride(string? userFormat)
         {
             if (string.IsNullOrWhiteSpace(userFormat)) return false;
-            return !userFormat.Contains("{u}", StringComparison.OrdinalIgnoreCase) &&
-                   userFormat.Contains("%", StringComparison.Ordinal);
+            return userFormat.Contains('%');
         }
 
         /// <summary>
@@ -161,14 +166,14 @@ namespace SlimMonitor.src.Core
                 
                 // [Fix] 即使是固定模式，如果数值 >= 99.95，也遵循用户习惯显示为整数
                 // 除非 decimals > 1 (通常是电压/电流等需要高精度的场合)
-                if (val >= 99.95 && decimals <= 1) return val.ToString("0");
+                if (Math.Abs(val) >= 99.95 && decimals <= 1) return val.ToString("0");
                 
                 return val.ToString(format);
             }
 
             // 自适应模式 (decimals < 0)
-            if (val < 9.995) return val.ToString("0.00");   // 0.00 - 9.99
-            if (val < 99.95) return val.ToString("0.0");   // 10.0 - 99.9
+            if (Math.Abs(val) < 9.995) return val.ToString("0.00");   // 0.00 - 9.99
+            if (Math.Abs(val) < 99.95) return val.ToString("0.0");   // 10.0 - 99.9
             return val.ToString("0");                      // 100+
         }
 
@@ -183,7 +188,7 @@ namespace SlimMonitor.src.Core
         /// <summary>
         /// 获取单位字符串 (处理上下文、动态单位)
         /// </summary>
-        public static string GetUnitStr(string key, float? value, UnitContext context)
+        public static string GetUnitStr(string key, float? value, UnitContext context, string? userFormat = null)
         {
             var type = GetType(key);
             
@@ -192,7 +197,7 @@ namespace SlimMonitor.src.Core
             // 1. 内存 (GB vs %)
             if (type == MetricType.Memory) 
             {
-                if (Settings.Load().MemoryDisplayMode != 1) return "%";
+                if (Settings.Load().MemoryDisplayMode != 1 || IsPercentUnitOverride(userFormat)) return "%";
                 if (context == UnitContext.SettingsPanel || context == UnitContext.SettingsTaskbar) return "{u}";
 
                 double totalGB = (key.IndexOf("MEM", StringComparison.OrdinalIgnoreCase) >= 0) ? Settings.DetectedRamTotalGB : Settings.DetectedGpuVramTotalGB;
@@ -258,8 +263,8 @@ namespace SlimMonitor.src.Core
                 MetricType.Frequency => "9.9",// GHz
                 // MetricType.Voltage => "1.25",// V
                 MetricType.RPM => "9999", // RPM
-                MetricType.DataSpeed => "9.9.",// MB
-                MetricType.DataSize => "9.9.",// MB
+                MetricType.DataSpeed => "99.9",// MB
+                MetricType.DataSize => "99.9",// MB
                 _ => "99.9"
             };
         }
@@ -268,7 +273,8 @@ namespace SlimMonitor.src.Core
         {
             if (userFormat == null) return calculatedUnit;
             if (string.IsNullOrWhiteSpace(userFormat)) return "";
-            return userFormat.Contains("{u}") ? userFormat.Replace("{u}", calculatedUnit) : userFormat;
+            if (calculatedUnit == "%" && userFormat.Contains('%')) calculatedUnit = "";
+            return userFormat.Replace("{u}", calculatedUnit, StringComparison.OrdinalIgnoreCase);
         }
         // [Refactor] 统一数据大小格式化逻辑
         
@@ -283,7 +289,7 @@ namespace SlimMonitor.src.Core
 
         private static (double length, string unit) ScaleBytes(double bytes)
         {
-            // 将字节转换为 KB 作为基准
+            if (Math.Abs(bytes) < 1024) return (bytes, "B");
             double len = bytes / 1024.0;
 
             // 逐级放大单位，直到数值小于 1000 或到达最大单位
@@ -365,7 +371,7 @@ namespace SlimMonitor.src.Core
                     ? (key.IndexOf("UP", StringComparison.OrdinalIgnoreCase) >= 0 ? (th.NetUpMB.Warn, th.NetUpMB.Crit) : (th.NetDownMB.Warn, th.NetDownMB.Crit))
                     : (th.DiskIOMB.Warn, th.DiskIOMB.Crit),
                 MetricType.DataSize => (key.IndexOf("UP", StringComparison.OrdinalIgnoreCase) >= 0 ? (th.DataUpMB.Warn, th.DataUpMB.Crit) : (th.DataDownMB.Warn, th.DataDownMB.Crit)),
-                MetricType.Percent => key.Equals("BAT.Percent", StringComparison.OrdinalIgnoreCase) ? (60, 20) : (th.Load.Warn, th.Load.Crit),
+                MetricType.Percent => key.Equals("BAT.Percent", StringComparison.OrdinalIgnoreCase) ? (th.Battery.Warn, th.Battery.Crit) : (th.Load.Warn, th.Load.Crit),
                 _ => (th.Load.Warn, th.Load.Crit)
             };
         }
@@ -379,6 +385,10 @@ namespace SlimMonitor.src.Core
             // 1. 获取基础百分比 (自适应或归一化)
             // [Refactor] Inlined GetUnifiedPercent logic
             var type = GetType(key);
+            if (!double.IsFinite(value) || value == 0) return 0;
+            if (type is MetricType.DataSpeed or MetricType.DataSize)
+                return Math.Clamp(value / (Math.Max(0.001, GetThresholds(key).crit) * 1048576d), 0, 1);
+            if (type == MetricType.Temperature) return Math.Clamp(value / Math.Max(1, GetThresholds(key).crit), 0, 1);
             double rawPct;
             
             if (type is MetricType.Frequency or MetricType.Power or MetricType.RPM or MetricType.FPS or MetricType.Voltage or MetricType.Current)
@@ -415,6 +425,15 @@ namespace SlimMonitor.src.Core
         // =========================================================
         // 5. 基础转换
         // =========================================================
-        public static int ParseInt(string s) => int.TryParse(new string(s?.Where(c => char.IsDigit(c) || c == '-').ToArray()), out int v) ? v : 0;
+        public static int ParseInt(string? text)
+        {
+            var span = text.AsSpan();
+            int start = span.IndexOfAnyInRange('0', '9');
+            if (start < 0) return 0;
+            int end = start + 1;
+            while (end < span.Length && char.IsAsciiDigit(span[end])) end++;
+            if (start > 0 && span[start - 1] == '-') start--;
+            return int.TryParse(span[start..end], out int value) ? value : 0;
+        }
     }
 }

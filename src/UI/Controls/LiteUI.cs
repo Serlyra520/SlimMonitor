@@ -26,12 +26,10 @@ namespace SlimMonitor.src.UI.Controls
         {
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             using var path = UIUtils.RoundRect(rect, radius);
-            using var brush = new SolidBrush(fill);
-            g.FillPath(brush, path);
+            g.FillPath(UIUtils.GetBrush(fill), path);
             if (line.HasValue)
             {
-                using var pen = new Pen(line.Value);
-                g.DrawPath(pen, path);
+                g.DrawPath(UIUtils.GetPen(line.Value), path);
             }
         }
     }
@@ -305,8 +303,8 @@ namespace SlimMonitor.src.UI.Controls
     public class LiteUnderlineInput : Panel
     {
         public TextBox Inner;
-        private Label _lblUnit;   // 单位 (右侧)
-        private Label _lblLabel;  // 标签 (左侧)
+        private Label? _lblUnit;   // 单位 (右侧)
+        private Label? _lblLabel;  // 标签 (左侧)
 
         public LiteUnderlineInput(string text, string unit = "", string labelPrefix = "", int width = 160, Color? fontColor = null, HorizontalAlignment align = HorizontalAlignment.Left) 
         {
@@ -338,7 +336,7 @@ namespace SlimMonitor.src.UI.Controls
                     Font = UIFonts.Regular(9),
                     ForeColor = Color.Gray, 
                     TextAlign = ContentAlignment.BottomRight, 
-                    Padding = new Padding(0, 0, 0, 4) 
+                    Padding = UIUtils.S(new Padding(0, 0, 0, 4))
                 };
                 this.Controls.Add(_lblUnit); 
                 _lblUnit.Click += (s, e) => Inner.Focus();
@@ -354,7 +352,7 @@ namespace SlimMonitor.src.UI.Controls
                     Font = UIFonts.Regular(9),
                     ForeColor = fontColor ?? UIColors.TextSub,
                     TextAlign = ContentAlignment.BottomLeft, 
-                    Padding = new Padding(0, 0, 4, 3) 
+                    Padding = UIUtils.S(new Padding(0, 0, 4, 3))
                 };
                 this.Controls.Add(_lblLabel); 
                 _lblLabel.Click += (s, e) => Inner.Focus();
@@ -406,24 +404,27 @@ namespace SlimMonitor.src.UI.Controls
         {
             this.Inner.MaxLength = maxLength;
 
-            this.Inner.KeyPress += (s, e) =>
+            string previous = text;
+            Inner.TextChanged += (_, _) =>
             {
-                if (char.IsControl(e.KeyChar) || char.IsDigit(e.KeyChar)) return;
-                if (e.KeyChar == '.' && !this.Inner.Text.Contains(".")) return;
-                if (e.KeyChar == '-' && this.Inner.SelectionStart == 0 && !this.Inner.Text.Contains("-")) return;
-                e.Handled = true;
+                string input = Inner.Text;
+                if (input is "" or "-" or "." or "," || TryNumber(input, out _)) { previous = input; return; }
+                int caret = Math.Min(previous.Length, Inner.SelectionStart);
+                Inner.Text = previous;
+                Inner.SelectionStart = caret;
             };
-
-            this.Inner.Leave += (s, e) =>
+            Inner.Leave += (_, _) =>
             {
-                if (string.IsNullOrWhiteSpace(this.Inner.Text) || this.Inner.Text == "." || this.Inner.Text == "-")
-                {
-                    this.Inner.Text = allowEmpty ? "" : "0";
-                }
+                if (!TryNumber(Inner.Text, out _)) Inner.Text = allowEmpty ? "" : "0";
             };
         }
-        
-        public double ValueDouble => double.TryParse(Inner.Text, out double v) ? v : 0.0;
+
+        internal static bool TryNumber(string text, out double value) =>
+            double.TryParse(text.Replace(',', '.'), System.Globalization.NumberStyles.AllowDecimalPoint |
+                System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture,
+                out value) && double.IsFinite(value);
+
+        public double ValueDouble => TryNumber(Inner.Text, out double v) ? v : 0;
     }
 
     public class LiteColorInput : Panel
@@ -463,8 +464,8 @@ namespace SlimMonitor.src.UI.Controls
     // 其他原有组件
     public class LiteComboItem 
     { 
-        public string Text { get; set; } 
-        public string Value { get; set; } 
+        public string Text { get; set; } = "";
+        public string Value { get; set; } = "";
         public override string ToString() => Text;
     }
 
@@ -517,7 +518,8 @@ namespace SlimMonitor.src.UI.Controls
             this.Padding = new Padding(1); 
             
             Inner = new NoScrollComboBox 
-            { 
+            {
+                DisplayMember = "Text", ValueMember = "Value",
                 DropDownStyle = ComboBoxStyle.DropDownList, 
                 FlatStyle = FlatStyle.Flat, 
                 ForeColor = UIColors.TextSub, 
@@ -540,17 +542,17 @@ namespace SlimMonitor.src.UI.Controls
                 UIUtils.S(7), Color.White, Inner.Focused ? UIColors.Primary : UIColors.Border);
         }
 
-        public object SelectedItem { get => Inner.SelectedItem; set => Inner.SelectedItem = value; } 
+        public object? SelectedItem { get => Inner.SelectedItem; set => Inner.SelectedItem = value; }
         public int SelectedIndex { get => Inner.SelectedIndex; set => Inner.SelectedIndex = value; } 
         public ComboBox.ObjectCollection Items => Inner.Items; 
+        [System.Diagnostics.CodeAnalysis.AllowNull]
         public override string Text { get => Inner.Text; set => Inner.Text = value; } 
 
         // Helper methods for Key-Value pairs
         public void AddItem(string text, string value)
         {
              Inner.Items.Add(new LiteComboItem { Text = text, Value = value });
-             Inner.DisplayMember = "Text";
-             Inner.ValueMember = "Value";
+
         }
         
         public bool SelectValue(string value)
@@ -586,7 +588,7 @@ namespace SlimMonitor.src.UI.Controls
         private Color _normalColor = UIColors.Primary;
         private Color _hoverColor = Color.FromArgb(0, 100, 200);
 
-        public LiteLink(string text, Action onClick = null)
+        public LiteLink(string text, Action? onClick = null)
         {
             this.Text = text;
             this.AutoSize = true;
@@ -608,15 +610,11 @@ namespace SlimMonitor.src.UI.Controls
             if (Enabled) this.ForeColor = normal;
         }
 
-        public new bool Enabled
-        { 
-            get => base.Enabled; 
-            set 
-            { 
-                base.Enabled = value;
-                this.Cursor = value ? Cursors.Hand : Cursors.Default;
-                this.ForeColor = value ? _normalColor : Color.Gray;
-            } 
+        protected override void OnEnabledChanged(EventArgs e)
+        {
+            base.OnEnabledChanged(e);
+            Cursor = Enabled ? Cursors.Hand : Cursors.Default;
+            ForeColor = Enabled ? _normalColor : Color.Gray;
         }
     }
 
@@ -675,7 +673,7 @@ namespace SlimMonitor.src.UI.Controls
             int offset = value switch { true => w - h, null => (w - h) / 2, false => 0 };
             g.FillEllipse(Brushes.White, x + pad + offset, y + pad, h - 2 * pad, h - 2 * pad);
             if (!value.HasValue)
-                g.FillRectangle(UIUtils.GetBrush("#007D79"), x + w / 2 - h / 5, y + h / 2 - 1, 2 * (h / 5), 2);
+                g.FillRectangle(UIUtils.GetBrush(UIColors.Primary), x + w / 2 - h / 5, y + h / 2 - 1, 2 * (h / 5), 2);
         }
     }
 
@@ -689,7 +687,11 @@ namespace SlimMonitor.src.UI.Controls
             var input = new TextBox { Text = initial, Width = UIUtils.S(282), Location = new Point(UIUtils.S(20),UIUtils.S(20)) };
             var ok = new LiteButton(LanguageManager.T("Menu.OK"), true) { DialogResult = DialogResult.OK,
                 Location = new Point(UIUtils.S(224), UIUtils.S(66)) };
-            prompt.Controls.AddRange([input, ok]);
+            var cancel = new LiteButton(LanguageManager.T("Menu.Cancel")) { DialogResult = DialogResult.Cancel,
+                Location = new Point(UIUtils.S(138), UIUtils.S(66)) };
+            prompt.Controls.AddRange([input, cancel, ok]);
+            prompt.CancelButton = cancel;
+            prompt.Shown += (_, _) => { input.Focus(); input.SelectAll(); };
             prompt.AcceptButton = ok;
             if (prompt.ShowDialog(owner) != DialogResult.OK) return null;
             return input.Text.Trim();
@@ -709,6 +711,9 @@ namespace SlimMonitor.src.UI.Controls
             BackColor = p ? UIColors.Primary : Color.White;
             ForeColor = p ? Color.White : UIColors.TextMain;
         }
+
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); Invalidate(); }
 
         protected override void OnPaint(PaintEventArgs e)
         {

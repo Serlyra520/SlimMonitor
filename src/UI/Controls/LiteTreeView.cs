@@ -18,7 +18,7 @@ namespace SlimMonitor.src.UI.Controls
         private Font _boldFont;
 
         // ★★★ 新增：用于手动追踪悬停节点，解决“触角效果没生效”的问题 ★★★
-        private TreeNode _hoverNode;
+        private TreeNode? _hoverNode;
 
         // 布局参数
         public int ColValueWidth { get; set; } = 70;  
@@ -42,23 +42,10 @@ namespace SlimMonitor.src.UI.Controls
             this.BackColor = Color.White;
             this.ItemHeight = UIUtils.S(32);
 
-            _baseFont = new Font("Microsoft YaHei UI", 9f);
-            _boldFont = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
+            _baseFont = UIFonts.Regular(9);
+            _boldFont = UIFonts.Bold(9);
             this.Font = _baseFont;
         }
-
-        // ★★★ 修复2：启用 WS_EX_COMPOSITED (终极防闪烁) ★★★
-        protected override CreateParams CreateParams
-        {
-            get
-            {
-                CreateParams cp = base.CreateParams;
-                cp.ExStyle |= 0x02000000; // WS_EX_COMPOSITED (双缓冲合成)
-                return cp;
-            }
-        }
-
-        // ★★★ 修复3：彻底删除 WndProc 方法 (让系统正常擦除背景，解决底部黑屏) ★★★
 
         public void InvalidateSensorValue(TreeNode node)
         {
@@ -87,13 +74,13 @@ namespace SlimMonitor.src.UI.Controls
             {
                 // 重绘旧的悬停节点（取消高亮）
                 if (_hoverNode != null && _hoverNode.Bounds.Height > 0) 
-                    this.Invalidate(new Rectangle(0, _hoverNode.Bounds.Y, this.Width, _hoverNode.Bounds.Height));
+                    this.Invalidate(new Rectangle(0, _hoverNode.Bounds.Y, this.ClientSize.Width, _hoverNode.Bounds.Height));
                 
                 _hoverNode = currentNode;
 
                 // 重绘新的悬停节点（显示高亮）
                 if (_hoverNode != null && _hoverNode.Bounds.Height > 0)
-                    this.Invalidate(new Rectangle(0, _hoverNode.Bounds.Y, this.Width, _hoverNode.Bounds.Height));
+                    this.Invalidate(new Rectangle(0, _hoverNode.Bounds.Y, this.ClientSize.Width, _hoverNode.Bounds.Height));
             }
         }
 
@@ -103,7 +90,7 @@ namespace SlimMonitor.src.UI.Controls
             base.OnMouseLeave(e);
             if (_hoverNode != null)
             {
-                this.Invalidate(new Rectangle(0, _hoverNode.Bounds.Y, this.Width, _hoverNode.Bounds.Height));
+                this.Invalidate(new Rectangle(0, _hoverNode.Bounds.Y, this.ClientSize.Width, _hoverNode.Bounds.Height));
                 _hoverNode = null;
             }
         }
@@ -126,7 +113,7 @@ namespace SlimMonitor.src.UI.Controls
         protected override void OnDrawNode(DrawTreeNodeEventArgs e)
         {
             // 1. 基础防呆检查
-            if (e.Bounds.Height <= 0 || e.Bounds.Width <= 0) return;
+            if (e.Node == null || e.Bounds.Height <= 0 || e.Bounds.Width <= 0) return;
 
             var g = e.Graphics;
             // 恢复高质量绘图设置
@@ -169,12 +156,18 @@ namespace SlimMonitor.src.UI.Controls
             // 5. 绘制右侧数值 (仅传感器)
             if (e.Node.Tag is ISensor sensor)
             {
-                string maxStr = FormatValue(sensor.Max, sensor.SensorType);
+                var monitor = SlimMonitor.src.SystemServices.HardwareMonitor.Instance;
+                if (monitor == null || !Monitor.TryEnter(monitor.SyncLock)) return;
+                float? maximum, current;
+                SensorType type;
+                try { maximum = sensor.Max; current = sensor.Value; type = sensor.SensorType; }
+                finally { Monitor.Exit(monitor.SyncLock); }
+                string maxStr = FormatValue(maximum, type);
                 TextRenderer.DrawText(g, maxStr, _baseFont, maxRect, Color.DimGray, 
                     TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.SingleLine);
 
-                string valStr = FormatValue(sensor.Value, sensor.SensorType);
-                Color valColor = GetColorByType(sensor.SensorType);
+                string valStr = FormatValue(current, type);
+                Color valColor = GetColorByType(type);
                 TextRenderer.DrawText(g, valStr, _baseFont, valRect, valColor, 
                     TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.SingleLine);
             }
@@ -210,8 +203,8 @@ namespace SlimMonitor.src.UI.Controls
             }
             else
             {
-                // 硬件标题：给它无限宽度
-                // ★ 关键：这里绝对不能加 EndEllipsis，否则又会乱码 ★
+                flags |= TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
+
                 int maxTextWidth = w - UIUtils.S(RightMargin) - textStartX;
                 textRect = new Rectangle(textStartX, fullRow.Y, maxTextWidth, fullRow.Height);
             }
@@ -281,7 +274,7 @@ namespace SlimMonitor.src.UI.Controls
                 _ => ""
             };
 
-            if (string.IsNullOrEmpty(key)) return $"{v:F1}";
+            if (string.IsNullOrEmpty(key)) return $"{v:F1}" + ExtraMetric.UnitOf(type.ToString());
 
             // 3. 使用统一的格式化逻辑
             return MetricUtils.GetValueStr(key, v) + MetricUtils.GetUnitStr(key, v, MetricUtils.UnitContext.Panel);
@@ -307,10 +300,5 @@ namespace SlimMonitor.src.UI.Controls
             }
         }
 
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing) { _baseFont?.Dispose(); _boldFont?.Dispose(); }
-            base.Dispose(disposing);
-        }
     }
 }

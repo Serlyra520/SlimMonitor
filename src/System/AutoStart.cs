@@ -1,170 +1,83 @@
-using System;
-using System.Diagnostics;
-using System.IO;
-using System.Security.Principal;
-using System.Windows.Forms;
-using System.Xml.Linq; // 新增：用于 XDocument
+using System.Runtime.InteropServices;
+using System.Xml.Linq;
+using SlimMonitor.src.Core;
 
 namespace SlimMonitor.src.SystemServices
 {
     public static class AutoStart
     {
-        private static string TaskName => Core.AppPaths.Installed
-            ? "SlimMonitor.Installed.AutoStart" : "SlimMonitor_AutoStart";
+        private static string TaskName => AppPaths.Installed ? "SlimMonitor.Installed.AutoStart"
+            : "SlimMonitor_" + Program.MutexName(AppContext.BaseDirectory).Split('_')[1] + "_AutoStart";
+
+        // 任务计划程序的 COM 接口直接使用 Unicode，不经控制台代码页转码。
+        private static T WithRoot<T>(Func<dynamic, T> action)
+        {
+            var type = Type.GetTypeFromProgID("Schedule.Service", throwOnError: true)!;
+            dynamic service = Activator.CreateInstance(type)!;
+            try
+            {
+                service.Connect();
+                dynamic root = service.GetFolder(@"\");
+                try { return action(root); }
+                finally { Marshal.ReleaseComObject(root); }
+            }
+            finally { Marshal.ReleaseComObject(service); }
+        }
 
         public static void Set(bool enabled)
         {
-            string exePath = Process.GetCurrentProcess().MainModule!.FileName!;
-
-            // 1. 网络路径拦截 (保留你的原始逻辑)
-            try
+            string path = Environment.ProcessPath ?? throw new InvalidOperationException("SlimMonitor.exe");
+            if (!enabled) { Remove(TaskName); return; }
+            if (IsEnabledForCurrentExe(path)) return;
+            string? root = Path.GetPathRoot(path);
+            if (new Uri(path).IsUnc || root != null && new DriveInfo(root).DriveType == DriveType.Network)
+                throw new InvalidOperationException(LanguageManager.T("Editor.LocalTask"));
+            WithRoot<bool>(folder =>
             {
-                string root = Path.GetPathRoot(exePath)!;
-                if ((!string.IsNullOrEmpty(root) && new DriveInfo(root).DriveType == DriveType.Network) || new Uri(exePath).IsUnc)
-                {
-                    MessageBox.Show("Windows 计划任务不支持在网络路径下运行。\n请移动到本地硬盘。", "错误", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
-                }
-            }
-            catch { }
-
-            if (enabled)
-            {
-                if (IsEnabledForCurrentExe(exePath)) return;
-
-                // 使用 XML 方案，这是唯一能同时满足 [不报PowerShell错误] + [实现电池启动] 的方案
-                string tempXmlPath = Path.Combine(Path.GetTempPath(), $"SlimMonitor_Task_{Guid.NewGuid()}.xml");
-
-                try
-                {
-                    // 生成 XML 内容 (修改为获取 XDocument 对象)
-                    var doc = GetTaskXml(exePath);
-                    
-                    // 写入临时文件 (修改为 doc.Save，它会自动处理 UTF-16 编码)
-                    doc.Save(tempXmlPath);
-
-                    // 调用 schtasks 导入 XML
-                    // /F: 强制覆盖
-                    // /TN: 任务名
-                    // /XML: 指定配置文件
-                    var startInfo = new ProcessStartInfo
-                    {
-                        FileName = "schtasks.exe",
-                        Arguments = $"/Create /TN \"{TaskName}\" /XML \"{tempXmlPath}\" /F",
-                        CreateNoWindow = true,
-                        UseShellExecute = false // 必须为 false 才能配合 CreateNoWindow 隐藏窗口
-                    };
-                    
-                    using (var p = Process.Start(startInfo))
-                    {
-                        p?.WaitForExit();
-                        
-                        // 可选：检查退出码，如果非0则记录日志
-                        // if (p.ExitCode != 0) { ... }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    // 捕获所有 IO 或 进程异常
-                    MessageBox.Show($"设置失败: {ex.Message}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
-                finally
-                {
-                    // 确保无论是否出错，都尝试清理临时文件
-                    try
-                    {
-                        if (File.Exists(tempXmlPath)) File.Delete(tempXmlPath);
-                    }
-                    catch { /* 忽略删除失败，临时文件残留无害 */ }
-                }
-            }
-            else Remove(TaskName);
-        }
-
-        private static void Remove(string taskName)
-        {
-            using var process = Process.Start(new ProcessStartInfo("schtasks.exe", $"/Delete /TN \"{taskName}\" /F")
-            {
-                CreateNoWindow = true,
-                UseShellExecute = false
+                const int createOrUpdate = 6, interactiveToken = 3;
+                object registered = folder.RegisterTask(TaskName, GetTaskXml(path).ToString(), createOrUpdate,
+                    null, null, interactiveToken, null);
+                Marshal.ReleaseComObject(registered);
+                return true;
             });
-            process?.WaitForExit();
         }
+
+        private static void Remove(string name) =>
+            WithRoot<bool>(folder => { folder.DeleteTask(name, 0); return true; });
 
         internal static bool RestoreInstalled(string exePath)
         {
             if (IsEnabledForCurrentExe(exePath)) return true;
-            const string legacy = "LiteMonitor.Installed.AutoStart";
-            var oldExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-                "LiteMonitor", "LiteMonitor.exe");
-            if (File.Exists(oldExe) || !IsEnabledForCurrentExe(oldExe, legacy)) return false;
+            string legacy = AppPaths.Installed ? "LiteMonitor.Installed.AutoStart" : "SlimMonitor_AutoStart";
+            string oldExe = AppPaths.Installed ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                "LiteMonitor", "LiteMonitor.exe") : exePath;
+            if ((AppPaths.Installed && File.Exists(oldExe)) || !IsEnabledForCurrentExe(oldExe, legacy)) return false;
             Set(true);
             if (!IsEnabledForCurrentExe(exePath)) return false;
             Remove(legacy);
             return true;
         }
 
-        public static bool IsEnabled()
-        {
-            try
-            {
-                var psi = new ProcessStartInfo("schtasks", $"/Query /TN \"{TaskName}\"")
-                {
-                    CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true
-                };
-                using (var p = Process.Start(psi))
-                {
-                    if (p == null) return false;
-                    p.WaitForExit();
-                    return p.ExitCode == 0;
-                }
-            }
-            catch { return false; }
-        }
-
         internal static bool IsEnabledForCurrentExe(string exePath, string? name = null)
         {
             try
             {
-                var psi = new ProcessStartInfo("schtasks", $"/Query /TN \"{name ?? TaskName}\" /XML")
+                string xml = WithRoot<string>(folder =>
                 {
-                    CreateNoWindow = true,
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true
-                };
-
-                using (var p = Process.Start(psi))
-                {
-                    if (p == null) return false;
-
-                    string xml = p.StandardOutput.ReadToEnd();
-                    p.WaitForExit();
-                    if (p.ExitCode != 0 || string.IsNullOrWhiteSpace(xml)) return false;
-
-                    var doc = XDocument.Parse(xml);
-                    var command = doc.Descendants()
-                        .FirstOrDefault(x => x.Name.LocalName == "Command")
-                        ?.Value;
-                    var enabled = doc.Descendants()
-                        .FirstOrDefault(x => x.Name.LocalName == "Enabled" &&
-                                             x.Parent?.Name.LocalName == "Settings")
-                        ?.Value;
-
-                    // 如果任务被用户或系统禁用，即使命令路径一致，也不能跳过重建/启用。
-                    bool taskEnabled = !string.Equals(enabled, "false", StringComparison.OrdinalIgnoreCase);
-                    return taskEnabled && string.Equals(command, exePath, StringComparison.OrdinalIgnoreCase);
-                }
+                    dynamic task = folder.GetTask(name ?? TaskName);
+                    try { return (string)task.Xml; }
+                    finally { Marshal.ReleaseComObject(task); }
+                });
+                var doc = XDocument.Parse(xml);
+                var command = doc.Descendants().FirstOrDefault(x => x.Name.LocalName == "Command")?.Value;
+                var enabled = doc.Descendants().FirstOrDefault(x => x.Name.LocalName == "Enabled" &&
+                    x.Parent?.Name.LocalName == "Settings")?.Value;
+                return !string.Equals(enabled, "false", StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(command?.Trim('"'), exePath, StringComparison.OrdinalIgnoreCase);
             }
-            catch
-            {
-                return false;
-            }
+            catch (Exception ex) when (ex.HResult == unchecked((int)0x80070002)) { return false; }
         }
 
-        /// <summary>
-        /// 生成 XML 配置：完美复刻原始逻辑 + 增加高级电池/延迟设置
-        /// (已重构为 XDocument 方式)
-        /// </summary>
         private static XDocument GetTaskXml(string exePath)
         {
             // 细节保留：获取工作目录，对应你原始代码的 /STRTIN

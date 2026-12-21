@@ -19,6 +19,7 @@ public class AboutForm : Form
         Text = LanguageManager.T("Menu.About");
         Icon = Properties.Resources.AppIcon;
         FormBorderStyle = FormBorderStyle.FixedDialog;
+
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = MinimizeBox = ShowInTaskbar = false;
         ClientSize = S(new Size(470, 282));
@@ -44,15 +45,23 @@ public class AboutForm : Form
         _status.Location = new Point(S(24), S(16));
         _download.Location = new Point(S(24), S(60));
         _check.Location = new Point(S(446) - _check.Width, S(51));
+        var lifetime = new CancellationTokenSource();
+        FormClosed += (_, _) => { lifetime.Cancel(); lifetime.Dispose(); };
         _check.Click += async (_, _) =>
         {
             _check.Enabled = false;
             _status.Text = T("Checking");
-            var tag = await ReleaseUpdates.CheckAsync(_cfg);
-            if (IsDisposed) return;
-            _check.Enabled = true;
-            ShowResult(tag);
-            foreach (var form in Application.OpenForms.OfType<MainForm>()) form.RebuildMenus();
+            try
+            {
+                var result = await ReleaseUpdates.CheckAsync(lifetime.Token);
+                if (IsDisposed || lifetime.IsCancellationRequested) return;
+                if (result.Tag != null) ReleaseUpdates.Remember(_cfg, result.Tag);
+                ShowResult(result.Tag);
+                if (result.Tag == null && result.Status is int status) _status.Text += $" (HTTP {status})";
+                foreach (var form in Application.OpenForms.OfType<MainForm>().ToArray()) form.RebuildMenus();
+            }
+            catch (Exception ex) { DiagnosticsLog.Write("About", ex); }
+            finally { if (!IsDisposed) _check.Enabled = true; }
         };
         footer.Controls.AddRange([_status, _download, _check]);
         Controls.Add(footer);

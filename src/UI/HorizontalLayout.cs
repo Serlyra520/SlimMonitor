@@ -23,6 +23,7 @@ namespace SlimMonitor
 
         // DPI
         private readonly float _dpiScale;
+        private readonly Control? _target;
 
         private readonly List<(MetricItem Item, string Text)> _dynamicLabels = new();
         private bool _hasBattery;
@@ -32,17 +33,14 @@ namespace SlimMonitor
 
         public int PanelWidth { get; private set; }
 
-        public HorizontalLayout(Theme t, int initialWidth, LayoutMode mode, Settings? settings = null)
+        public HorizontalLayout(Theme t, int initialWidth, LayoutMode mode, Settings? settings = null, Control? target = null)
         {
             _t = t;
             _mode = mode;
             _settings = settings ?? Settings.Load();
 
-            using (var g = Graphics.FromHwnd(IntPtr.Zero))
-            {
-                _dpiScale = g.DpiX / 96f;
-            }
-
+            _target = target;
+            _dpiScale = (target?.DeviceDpi ?? 96) / 96f;
             _padding = mode == LayoutMode.Taskbar ? (int)Math.Round(12 * _dpiScale) : t.Layout.Padding;
 
             if (mode == LayoutMode.Horizontal)
@@ -75,7 +73,7 @@ namespace SlimMonitor
             int limit = taskbar || _settings.HorizontalColumns <= 0 ? cols.Count : _settings.HorizontalColumns;
             int x = _padding, y = padY, count = 0;
             PanelWidth = 2 * _padding;
-            using var g = Graphics.FromHwnd(IntPtr.Zero);
+            using var g = _target?.IsHandleCreated == true ? _target.CreateGraphics() : null;
             foreach (var col in cols)
             {
                 int width = Math.Max(MeasureMetricItem(g, col.Top, style, barFont), MeasureMetricItem(g, col.Bottom, style, barFont));
@@ -87,7 +85,7 @@ namespace SlimMonitor
                 }
                 col.ColumnWidth = width;
                 col.Bounds = new Rectangle(x, y, width, height);
-                int shift = taskbar && !single ? style.VOff : 0;
+                int shift = taskbar && !single ? Math.Min(style.VOff, Math.Max(0, _rowH - 1)) : 0;
                 int top = y + (taskbar ? 1 : 0);
                 col.BoundsTop = new Rectangle(x, top + shift, width, _rowH - shift);
                 col.BoundsBottom = single ? Rectangle.Empty : new Rectangle(x, top + _rowH - shift, width, _rowH);
@@ -98,7 +96,7 @@ namespace SlimMonitor
             return y + height + padY;
         }
 
-        private int MeasureMetricItem(Graphics g, MetricItem? item, Settings.TBStyle style, Font? barFont)
+        private int MeasureMetricItem(Graphics? g, MetricItem? item, Settings.TBStyle style, Font? barFont)
         {
             if (item == null) return 0;
             if (item.TextValue != null) _dynamicLabels.Add((item, item.TextValue));
@@ -107,8 +105,13 @@ namespace SlimMonitor
                 _hasBattery = true;
                 _power = MetricUtils.GetPowerStatus();
             }
-            int Measure(string text, Font font) => TextRenderer.MeasureText(g, text, font,
-                new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding).Width;
+            int Measure(string text, Font font)
+            {
+                const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+                var size = new Size(int.MaxValue, int.MaxValue);
+                return (g == null ? TextRenderer.MeasureText(text, font, size, flags)
+                    : TextRenderer.MeasureText(g, text, font, size, flags)).Width;
+            }
             var labelFont = barFont ?? _t.FontItem;
             string label = _mode == LayoutMode.Taskbar ? item.ShortLabel : item.Label;
             if (string.IsNullOrWhiteSpace(label))

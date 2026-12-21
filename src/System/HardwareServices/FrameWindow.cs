@@ -3,6 +3,7 @@ namespace SlimMonitor.src.SystemServices;
 internal sealed class FrameWindow
 {
     private readonly Queue<float> _frames = new();
+    private float[] _scratch = [];
     private long _last;
     private float _latest;
     private long _calculated;
@@ -31,14 +32,16 @@ internal sealed class FrameWindow
             if (kind == "FrameTime") return _latest;
             if (_calculated == 0 || now - _calculated >= 1000)
             {
-                var sorted = _frames.ToArray();
-                Array.Sort(sorted);
+                if (_scratch.Length < _frames.Count) Array.Resize(ref _scratch, Math.Min(3000, _frames.Count * 2));
+                _frames.CopyTo(_scratch, 0);
+                int count = _frames.Count;
+                Array.Sort(_scratch, 0, count);
                 float? Low(int divisor)
                 {
-                    if (sorted.Length < divisor) return null;
-                    int n = (sorted.Length + divisor - 1) / divisor;
+                    if (count < divisor) return null;
+                    int n = (count + divisor - 1) / divisor;
                     double total = 0;
-                    for (int i = 1; i <= n; i++) total += sorted[^i];
+                    for (int i = 1; i <= n; i++) total += _scratch[count - i];
                     return (float)(1000d * n / total);
                 }
                 _lows = (Low(100), Low(1000));

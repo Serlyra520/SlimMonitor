@@ -7,6 +7,7 @@ internal sealed class OverlayHotkey
     internal static readonly Keys[] Modifiers = [Keys.None, Keys.Control, Keys.Alt, Keys.Shift,
         Keys.Control | Keys.Shift, Keys.Control | Keys.Alt, Keys.Alt | Keys.Shift, Keys.Control | Keys.Alt | Keys.Shift];
     internal static readonly Keys[] Buttons = [
+        // Windows 为调试器保留 F12。
         .. Enumerable.Range((int)Keys.F1, 11).Select(k => (Keys)k),
         .. Enumerable.Range((int)Keys.A, 26).Select(k => (Keys)k),
         .. Enumerable.Range((int)Keys.D0, 10).Select(k => (Keys)k),

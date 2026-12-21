@@ -23,7 +23,7 @@ namespace SlimMonitor
         private List<Column>? _cols;
         private ContextMenuStrip? _currentMenu;
         private long _nextThemeCheck;
-        private DateTime _lastFindHandleTime = DateTime.MinValue;
+        private long _lastFindHandleTime = -2000;
         private Size _layoutSize;
         private readonly TaskbarTooltipHelper _tooltipHelper;
         
@@ -78,7 +78,7 @@ namespace SlimMonitor
         {
             _timer.Interval = 1000;
             _cols = _ui.GetTaskbarColumns();
-            _layout = new HorizontalLayout(ThemeManager.Current, 300, LayoutMode.Taskbar, _cfg);
+            _layout = new HorizontalLayout(ThemeManager.Current, 300, LayoutMode.Taskbar, _cfg, this);
             _layoutSize = Size.Empty;
             _nextThemeCheck = 0;
             if (!Visible) _bizHelper.CheckTheme(true);
@@ -100,6 +100,7 @@ namespace SlimMonitor
                 _timer.Dispose();
                 _currentMenu?.Dispose();
                 _tooltipHelper?.Dispose();
+                _renderer.Dispose();
             }
             base.Dispose(disposing);
         }
@@ -125,6 +126,7 @@ namespace SlimMonitor
             // 这里直接在消息层处理 WM_LBUTTONDBLCLK，确保双击动作始终能被触发。
             if (m.Msg == WM_LBUTTONDBLCLK)
             {
+                _tooltipHelper.Hide();
                 _bizHelper.HandleDoubleClick(_mainForm, _ui);
                 return;
             }
@@ -148,6 +150,7 @@ namespace SlimMonitor
             base.OnMouseDoubleClick(e);
             if (e.Button == MouseButtons.Left)
             {
+                _tooltipHelper.Hide();
                 _bizHelper.HandleDoubleClick(_mainForm, _ui);
             }
         }
@@ -159,10 +162,10 @@ namespace SlimMonitor
             bool isHandleInvalid = !_bizHelper.IsTaskbarValid();
             
             // 如果处于重试期，或者句柄无效且距离上次查找超过2秒(防止无Explorer时高频空转)
-            if (isHandleInvalid && (DateTime.Now - _lastFindHandleTime).TotalSeconds >= 2)
+            if (isHandleInvalid && Environment.TickCount64 - _lastFindHandleTime >= 2000)
             {
                 _bizHelper.FindHandles();
-                _lastFindHandleTime = DateTime.Now;
+                _lastFindHandleTime = Environment.TickCount64;
             }
 
             if (!_bizHelper.IsTaskbarValid()) return;
@@ -179,6 +182,14 @@ namespace SlimMonitor
             }
         }
 
+        protected override void OnDpiChanged(DpiChangedEventArgs e)
+        {
+            base.OnDpiChanged(e);
+            if (!IsDisposed && _layout != null) ReloadLayout();
+        }
+
+        private readonly TaskbarRenderer _renderer = new();
+
         private void BuildLayout()
         {
             if (_cols == null || _cols.Count == 0) return;
@@ -188,7 +199,7 @@ namespace SlimMonitor
                 ? AdaptiveAppearance.TextFactor(Screen.FromRectangle(_bizHelper.Rect).WorkingArea, DeviceDpi / 96f) : 1;
             int rowHeight = vertical ? int.MaxValue : _cfg.TaskbarSingleLine
                 ? _bizHelper.Height : _bizHelper.Height / 2 - Math.Max(0, _cfg.GetStyle().VOff);
-            var font = TaskbarRenderer.ReloadStyle(_cfg, factor, rowHeight);
+            var font = _renderer.ReloadStyle(_cfg, factor, rowHeight);
             if (vertical) _bizHelper.BuildVerticalLayout(_cols, font);
             else
             {
@@ -223,8 +234,8 @@ namespace SlimMonitor
             var g = e.Graphics;
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
             g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
-            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-            TaskbarRenderer.Render(g, _cols, _bizHelper.LastIsLightTheme, _cfg.SmartStyle ? _bizHelper.TooltipTheme : null);
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            _renderer.Render(g, _cols, _bizHelper.LastIsLightTheme, _cfg.SmartStyle ? _bizHelper.TooltipTheme : null);
         }
 
         protected override CreateParams CreateParams

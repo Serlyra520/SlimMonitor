@@ -10,12 +10,12 @@ namespace SlimMonitor.src.SystemServices
     public class DiskManager
     {
         // ★★★ [新增] 2. 记录每个硬盘最后一次活跃的时间 (用于判断是否深睡)
-        private Dictionary<IHardware, DateTime> _diskLastActiveTime = new Dictionary<IHardware, DateTime>();
+        private Dictionary<IHardware, long> _diskLastActiveTime = new Dictionary<IHardware, long>();
         // 磁盘智能缓存
         private IHardware? _cachedDiskHw;
-        private DateTime _lastDiskScan = DateTime.MinValue;
+        private long _lastDiskScan;
         // ★★★ [新增] 静态缓存：避免 DriveInfo 重复创建 ★★★
-        private static readonly Dictionary<string, DriveInfo> _driveInfoCache = new();
+        private readonly Dictionary<string, DriveInfo> _driveInfoCache = new();
 
         public void ClearCache()
         {
@@ -28,25 +28,25 @@ namespace SlimMonitor.src.SystemServices
         // ===========================================================
         // 更新逻辑 (原 UpdateAll 中的部分)
         // ===========================================================
-        public void ProcessUpdate(IHardware hw, Settings cfg, bool isSlowScanTick, bool needDiskBgScan)
+        public void ProcessUpdate(IHardware hw, Settings cfg, bool isSlowScanTick, bool needDiskBgScan, bool selectedSensor = false)
         {
             // 1. 严格遵守首选磁盘锁定
-            if (!string.IsNullOrEmpty(cfg.PreferredDisk) && 
-                !hw.Name.Equals(cfg.PreferredDisk, StringComparison.OrdinalIgnoreCase))
+            if (!selectedSensor && !string.IsNullOrEmpty(cfg.PreferredDisk) &&
+                !HardwareScanner.Matches(hw, cfg.PreferredDisk))
             {
                 return;
             }
 
             // 初始化活跃时间记录
-            if (!_diskLastActiveTime.ContainsKey(hw)) _diskLastActiveTime[hw] = DateTime.Now;
+            if (!_diskLastActiveTime.ContainsKey(hw)) _diskLastActiveTime[hw] = Environment.TickCount64;
 
             // 判断是否是当前 UI 上显示的那个盘
             bool isTarget = (_cachedDiskHw != null && hw == _cachedDiskHw) ||
-                            (hw.Name == cfg.LastAutoDisk) ||
-                            (hw.Name == cfg.PreferredDisk);
+                            HardwareScanner.Matches(hw, cfg.LastAutoDisk) ||
+                            HardwareScanner.Matches(hw, cfg.PreferredDisk);
             
             bool shouldUpdate = false;
-            double idleMinutes = (DateTime.Now - _diskLastActiveTime[hw]).TotalMinutes;
+            double idleMinutes = (Environment.TickCount64 - _diskLastActiveTime[hw]) / 60000d;
 
             // === 🧠 智能退避核心逻辑 ===
             if (isTarget)
@@ -56,7 +56,7 @@ namespace SlimMonitor.src.SystemServices
             else
             {
                 // B. 如果是后台盘（比如你的 E 盘）：
-                if (idleMinutes > 5) shouldUpdate = false; // [💤 深睡模式]
+                if (idleMinutes > 5) shouldUpdate = selectedSensor && needDiskBgScan; // [💤 深睡模式]
                 else if (idleMinutes > 1) { if (needDiskBgScan) shouldUpdate = true; } // [❄️ 冷却模式]
                 else { if (isSlowScanTick) shouldUpdate = true; } // [🔥 活跃模式]
             }
@@ -75,7 +75,7 @@ namespace SlimMonitor.src.SystemServices
                         break;
                     }
                 }
-                if (hasTraffic) _diskLastActiveTime[hw] = DateTime.Now;
+                if (hasTraffic) _diskLastActiveTime[hw] = Environment.TickCount64;
             }
         }
 
@@ -85,6 +85,18 @@ namespace SlimMonitor.src.SystemServices
         public float? GetBestValue(string key, Computer computer, Settings cfg, Dictionary<string, float> lastValidMap, object syncLock)
         {
             // 1. 运行时缓存 (针对自动选择模式)
+            if (key.Length == 11 && key.StartsWith("DISK.", StringComparison.OrdinalIgnoreCase) &&
+                char.IsAsciiLetter(key[5]) && key.EndsWith(".Used", StringComparison.OrdinalIgnoreCase))
+            {
+                string root = key[5] + @":\";
+                try
+                {
+                    if (!_driveInfoCache.TryGetValue(root, out var drive))
+                        _driveInfoCache[root] = drive = new DriveInfo(root);
+                    return drive.IsReady && drive.TotalSize > 0 ? (float)(100d - 100d * drive.TotalFreeSpace / drive.TotalSize) : null;
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
+            }
             if (_cachedDiskHw != null)
             {
                 // ★★★ 【修复 2】存活检查：防止持有僵尸对象的引用 ★★★
@@ -97,49 +109,17 @@ namespace SlimMonitor.src.SystemServices
                     float? cachedVal = ReadDiskSensor(_cachedDiskHw, key, lastValidMap, syncLock);
                     // 有读写活动或冷却期内，直接返回
                     // ★★★ [新增] 温度支持 ★★★
-                    if ((cachedVal.HasValue && cachedVal.Value > 0.1f) || key.Contains("Temp") || (DateTime.Now - _lastDiskScan).TotalSeconds < 10)
+                    if ((cachedVal.HasValue && cachedVal.Value > 0.1f) || key.Contains("Temp") || Environment.TickCount64 - _lastDiskScan < 10000)
                         return cachedVal;
                 }
             }
-            // === [核心修复] 逻辑分区处理：使用缓存的 DriveInfo ===
-            // key 格式如: DISK.C.Used
-            var parts = key.Split('.');
-            if (parts.Length >= 3 && parts[1].Length == 1 && char.IsLetter(parts[1][0]))
-            {
-                string driveLetter = parts[1]; // "C"
-                string type = parts[2];        // "Used"
-                string root = driveLetter + ":\\";
-
-                DriveInfo di;
-                // ★★★ 优先查缓存 ★★★
-                if (!_driveInfoCache.TryGetValue(root, out di))
-                {
-                    try 
-                    { 
-                        di = new DriveInfo(root); 
-                        _driveInfoCache[root] = di; // 存入缓存
-                    } 
-                    catch { return null; }
-                }
-
-                if (type == "Used") 
-                {
-                    try 
-                    { 
-                        // IsReady 不会产生 Volume 字符串垃圾
-                        if (di.IsReady) return (100f - (float)((double)di.TotalFreeSpace / di.TotalSize * 100.0));
-                    } 
-                    catch { return 0f; }
-                }
-            }
-            // ★★★ [新增] B. 尝试启动时缓存 (Settings 记忆) ★★★
             if (_cachedDiskHw == null && !string.IsNullOrEmpty(cfg.LastAutoDisk))
             {
-                var savedHw = computer.Hardware.FirstOrDefault(h => h.Name == cfg.LastAutoDisk);
+                var savedHw = HardwareScanner.Find(computer, cfg.LastAutoDisk, h => h.HardwareType == HardwareType.Storage);
                 if (savedHw != null)
                 {
                     _cachedDiskHw = savedHw;
-                    _lastDiskScan = DateTime.Now;
+                    _lastDiskScan = Environment.TickCount64;
                     return ReadDiskSensor(savedHw, key, lastValidMap, syncLock);
                 }
             }
@@ -171,7 +151,7 @@ namespace SlimMonitor.src.SystemServices
                 {
                     bestScore = score;
                     bestHw = hw;
-                    bestTarget = (key == "DISK.Read") ? read : write;
+                    bestTarget = key switch { "DISK.Read" => read, "DISK.Write" => write, _ => null };
                 }
             }
 
@@ -179,12 +159,12 @@ namespace SlimMonitor.src.SystemServices
             if (bestHw != null)
             {
                 _cachedDiskHw = bestHw;
-                _lastDiskScan = DateTime.Now;
+                _lastDiskScan = Environment.TickCount64;
                 
                 // ★★★ [新增] 记住这次的选择 ★★★
-                if (cfg.LastAutoDisk != bestHw.Name)
+                if (cfg.LastAutoDisk != HardwareScanner.Id(bestHw))
                 {
-                    cfg.LastAutoDisk = bestHw.Name;
+                    cfg.LastAutoDisk = HardwareScanner.Id(bestHw);
                 }
             }
 
@@ -213,8 +193,8 @@ namespace SlimMonitor.src.SystemServices
                         s.Name.IndexOf("critical", StringComparison.OrdinalIgnoreCase) >= 0)
                         continue;
 
-                    if (s.Name == "Temperature") return s;
-                    if (best == null) best = s;
+                    if (HardwareRules.Has(s.Name, "Composite")) return s;
+                    if (best == null || s.Name.Equals("Temperature", StringComparison.OrdinalIgnoreCase)) best = s;
                 }
             }
             return best;

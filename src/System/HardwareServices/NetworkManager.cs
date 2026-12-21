@@ -6,7 +6,7 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using LibreHardwareMonitor.Hardware;
 using SlimMonitor.src.Core;
-using Debug = System.Diagnostics.Debug;
+
 
 namespace SlimMonitor.src.SystemServices
 {
@@ -18,7 +18,8 @@ namespace SlimMonitor.src.SystemServices
             public NetworkInterface? NativeAdapter;
             public long LastNativeUpload;
             public long LastNativeDownload;
-            public DateTime LastMatchAttempt = DateTime.MinValue;
+            public long LastMatchAttempt = -10000;
+            public int Missing;
             
             // 缓存 LHM 传感器
             public ISensor? CachedUpSensor;
@@ -28,10 +29,8 @@ namespace SlimMonitor.src.SystemServices
         
         // 网络智能缓存
         private IHardware? _cachedNetHw;
-        private DateTime _lastNetScan = DateTime.MinValue;
-        private readonly DateTime _startTime = DateTime.Now; // 启动时间
-        private static string _staticIPCache = "";// [修改] 增加IP静态缓存，切换主题/重启服务时不丢失，解决闪烁问题
-        private static DateTime _lastIPCheckTime = DateTime.MinValue; // 上次检查IP的时间
+        private long _lastNetScan;
+        private readonly long _startTime = Environment.TickCount64; // 启动时间
         private volatile bool _shouldResetAdapters = false; // [Fix #287] 网络变更标记
 
         // ★★★ 依赖注入：性能计数器 (用于获取 SMB 流量) ★★★
@@ -45,7 +44,6 @@ namespace SlimMonitor.src.SystemServices
 
         private void AddressChanged(object? sender, EventArgs e)
         {
-            _staticIPCache = "";
             _shouldResetAdapters = true;
         }
 
@@ -59,6 +57,7 @@ namespace SlimMonitor.src.SystemServices
         {
             _netStates.Clear();
             _cachedNetHw = null;
+            InfoService.InfoService.Instance.InvalidateIP();
         }
 
         // ===========================================================
@@ -73,14 +72,13 @@ namespace SlimMonitor.src.SystemServices
                 foreach (var state in _netStates.Values)
                 {
                     state.NativeAdapter = null;
-                    state.LastMatchAttempt = DateTime.MinValue;
+                    state.LastMatchAttempt = -10000;
                 }
             }
-            bool isTarget = (_cachedNetHw != null && hw == _cachedNetHw) ||
-                            (hw.Name == cfg.LastAutoNetwork) ||
-                            (hw.Name == cfg.PreferredNetwork);
-
-            bool isStartupPhase = (DateTime.Now - _startTime).TotalSeconds < 3;
+            bool isTarget = HardwareScanner.Automatic(cfg.PreferredNetwork)
+                ? (_cachedNetHw != null ? hw == _cachedNetHw : HardwareScanner.Matches(hw, cfg.LastAutoNetwork))
+                : HardwareScanner.Matches(hw, cfg.PreferredNetwork);
+            bool isStartupPhase = Environment.TickCount64 - _startTime < 3000;
 
             if (isTarget)
             {
@@ -98,117 +96,52 @@ namespace SlimMonitor.src.SystemServices
         }
 
         // [新增] 获取当前 IP (带 10秒 缓存)
-        public string GetCurrentIP()
+        // 由硬件锁保护获取适配器引用。系统 IP 查询在锁外执行。
+        internal NetworkInterface? CurrentAdapter(string preference)
         {
-            // 1. 缓存保护：只有当缓存了【有效IP】且距离上次检查不到 30 秒时，才直接返回
-            // 关键修改：如果 _staticIPCache 是空的，忽略时间限制，强制重试
-            if (!string.IsNullOrEmpty(_staticIPCache) && (DateTime.Now - _lastIPCheckTime).TotalSeconds < 30)
-            {
-                return _staticIPCache;
-            }
-
-            string foundIP = null;
-
-            // 2. 策略A：直接从当前锁定的硬件中获取 (这是最直接的方式)
-            try 
-            {
-                // ★★★ 核心修复：即使 _cachedNetHw 为空（还没锁定网卡），也要尝试从 _netStates 中寻找已匹配 NativeAdapter 的网卡 ★★★
-                // 之前的 bug 是：网速跳动说明 MatchNativeNetworkAdapter 成功了，_netStates 里有 NativeAdapter，
-                // 但 _cachedNetHw 还没来得及更新，导致这里直接跳过。
-                
-                // 如果已锁定，优先用锁定的
-                if (_cachedNetHw != null && _netStates.TryGetValue(_cachedNetHw, out var state) && state.NativeAdapter != null)
-                {
-                     foundIP = GetIPv4FromAdapter(state.NativeAdapter);
-                }
-                
-                // 如果没锁定（或锁定的没取到），遍历所有已知状态的网卡 (这些网卡都是有流量活动的)
-                if (string.IsNullOrEmpty(foundIP))
-                {
-                    foreach (var kv in _netStates)
-                    {
-                        if (kv.Value.NativeAdapter != null)
-                        {
-                            string ip = GetIPv4FromAdapter(kv.Value.NativeAdapter);
-                            if (!string.IsNullOrEmpty(ip))
-                            {
-                                foundIP = ip;
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-            catch { }
-
-            // 3. 策略B (兜底)：如果上面没拿到，才主动遍历系统网卡 (只跑一次)
-            if (string.IsNullOrEmpty(foundIP))
-            {
-                try
-                {
-                    var nics = NetworkInterface.GetAllNetworkInterfaces();
-                    foreach (var nic in nics)
-                    {
-                        if (nic.OperationalStatus != OperationalStatus.Up) continue;
-                        if (nic.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
-                        if (IsVirtualNetwork(nic.Description) || IsVirtualNetwork(nic.Name)) continue; // 仅兜底物理网卡
-
-                        foundIP = GetIPv4FromAdapter(nic);
-                        if (!string.IsNullOrEmpty(foundIP)) break;
-                    }
-                }
-                catch { }
-            }
-
-            if (!string.IsNullOrEmpty(foundIP))
-            {
-                _staticIPCache = foundIP;
-                _lastIPCheckTime = DateTime.Now;
-                return foundIP;
-            }
-            
-            return _staticIPCache; 
+            if (!HardwareScanner.Automatic(preference))
+                return _netStates.FirstOrDefault(p => HardwareScanner.Matches(p.Key, preference)).Value?.NativeAdapter;
+            return _cachedNetHw != null && _netStates.TryGetValue(_cachedNetHw, out var state) ? state.NativeAdapter : null;
         }
 
-        private string GetIPv4FromAdapter(NetworkInterface nic)
+        internal static string Address(NetworkInterface? selected)
         {
-            try
+            var candidates = selected == null ? NetworkInterface.GetAllNetworkInterfaces()
+                .Where(n => !IsVirtualNetwork(n.Description) && !IsVirtualNetwork(n.Name)) : [selected];
+            string? fallback = null;
+            foreach (var nic in candidates)
             {
-                var props = nic.GetIPProperties();
-                string bestIP = null;
-
-                foreach (var ip in props.UnicastAddresses)
+                if (nic.OperationalStatus != OperationalStatus.Up || nic.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                foreach (var item in nic.GetIPProperties().UnicastAddresses)
                 {
-                    if (ip.Address.AddressFamily == AddressFamily.InterNetwork)
-                    {
-                        string ipStr = ip.Address.ToString();
-                        
-                        // [Fix #287] 忽略 APIPA (169.254.x.x) 地址
-                        // 这些地址通常是 DHCP 失败时的临时地址，会导致网页版服务绑定错误
-                        if (ipStr.StartsWith("169.254.")) continue;
-
-                        // [Fix #206] 优先返回 192.168.x.x 类型的内网 IP
-                        if (ipStr.StartsWith("192.168."))
-                        {
-                            return ipStr;
-                        }
-
-                        // 如果还没找到最佳 IP，暂时存第一个找到的 IPv4 作为兜底
-                        if (bestIP == null)
-                        {
-                            bestIP = ipStr;
-                        }
-                    }
+                    var ip = item.Address;
+                    if (System.Net.IPAddress.IsLoopback(ip)) continue;
+                    if (ip.AddressFamily == AddressFamily.InterNetwork && !ip.ToString().StartsWith("169.254.", StringComparison.Ordinal))
+                        return ip.ToString();
+                    if (ip.AddressFamily == AddressFamily.InterNetworkV6 && !ip.IsIPv6LinkLocal) fallback ??= ip.ToString();
                 }
-                return bestIP;
             }
-            catch { }
-            return null;
+            return fallback ?? "";
         }
 
-        // ===========================================================
-        // 获取最佳网络数值 (已简化：Preferred 逻辑已移至 ValueProvider 静态缓存)
-        // ===========================================================
+        internal static string? Direction(string name)
+        {
+            if (HasWord(name, _upKW)) return "NET.Up";
+            return HasWord(name, _downKW) ? "NET.Down" : null;
+
+            static bool HasWord(string name, string[] terms)
+            {
+                foreach (string term in terms)
+                {
+                    int i = name.IndexOf(term, StringComparison.OrdinalIgnoreCase);
+                    int end = i + term.Length;
+                    if (i >= 0 && (i == 0 || !char.IsLetter(name[i - 1])) &&
+                        (end == name.Length || !char.IsLetter(name[end]))) return true;
+                }
+                return false;
+            }
+        }
+
         public float? GetBestValue(string key, Computer computer, Settings cfg, Dictionary<string, float> lastValidMap, object syncLock)
         {
             // 2. 自动选优 (带缓存) - 原 GetBestNetworkValue
@@ -225,7 +158,7 @@ namespace SlimMonitor.src.SystemServices
                     float? cachedVal = ReadNetworkSensor(_cachedNetHw, key, lastValidMap, syncLock);
                     // 逻辑优化：如果有流量，直接用；如果没流量但距离上次全盘扫描 < 3秒，也直接用。
                     if ((cachedVal.HasValue && cachedVal.Value > 0.1f) ||
-                        (DateTime.Now - _lastNetScan).TotalSeconds < 3)
+                        Environment.TickCount64 - _lastNetScan < 3000)
                     {
                         return cachedVal;
                     }
@@ -236,12 +169,12 @@ namespace SlimMonitor.src.SystemServices
             if (_cachedNetHw == null && !string.IsNullOrEmpty(cfg.LastAutoNetwork))
             {
                 // 尝试直接找上次记住的网卡
-                var savedHw = computer.Hardware.FirstOrDefault(h => h.Name == cfg.LastAutoNetwork);
+                var savedHw = HardwareScanner.Find(computer, cfg.LastAutoNetwork, h => h.HardwareType == HardwareType.Network);
                 if (savedHw != null)
                 {
                     // 找到了！直接设为缓存，跳过全盘扫描
                     _cachedNetHw = savedHw;
-                    _lastNetScan = DateTime.Now;
+                    _lastNetScan = Environment.TickCount64;
                     return ReadNetworkSensor(savedHw, key, lastValidMap, syncLock);
                 }
             }
@@ -258,8 +191,8 @@ namespace SlimMonitor.src.SystemServices
                 foreach (var s in hw.Sensors)
                 {
                     if (s.SensorType != SensorType.Throughput) continue;
-                    if (_upKW.Any(k => SensorMap.Has(s.Name, k))) up ??= s;
-                    if (_downKW.Any(k => SensorMap.Has(s.Name, k))) down ??= s;
+                    if (Direction(s.Name) == "NET.Up") up ??= s;
+                    if (Direction(s.Name) == "NET.Down") down ??= s;
                 }
                 if (up == null && down == null) continue;
                 double score = (up?.Value ?? 0) + (down?.Value ?? 0) + penalty;
@@ -275,12 +208,13 @@ namespace SlimMonitor.src.SystemServices
             if (bestHw != null)
             {
                 _cachedNetHw = bestHw;
-                _lastNetScan = DateTime.Now;
+                _lastNetScan = Environment.TickCount64;
                 
                 // ★★★ [漏掉的部分] 记住这次的选择 ★★★
-                if (cfg.LastAutoNetwork != bestHw.Name)
+                if (cfg.LastAutoNetwork != HardwareScanner.Id(bestHw))
                 {
-                    cfg.LastAutoNetwork = bestHw.Name;
+                    cfg.LastAutoNetwork = HardwareScanner.Id(bestHw);
+                    InfoService.InfoService.Instance.InvalidateIP();
                 }
             }
 
@@ -300,8 +234,8 @@ namespace SlimMonitor.src.SystemServices
             foreach (var s in hw.Sensors)
             {
                 if (s.SensorType != SensorType.Throughput) continue;
-                if (key == "NET.Up" && _upKW.Any(k => SensorMap.Has(s.Name, k))) { target = s; break; } 
-                if (key == "NET.Down" && _downKW.Any(k => SensorMap.Has(s.Name, k))) { target = s; break; }
+                if (key == "NET.Up" && Direction(s.Name) == "NET.Up") { target = s; break; }
+                if (key == "NET.Down" && Direction(s.Name) == "NET.Down") { target = s; break; }
             }
 
             if (target?.Value is float v && !float.IsNaN(v))
@@ -334,8 +268,8 @@ namespace SlimMonitor.src.SystemServices
                 foreach (var s in hw.Sensors)
                 {
                     if (s.SensorType != SensorType.Throughput) continue;
-                    if (_upKW.Any(k => SensorMap.Has(s.Name, k))) state.CachedUpSensor ??= s;
-                    if (_downKW.Any(k => SensorMap.Has(s.Name, k))) state.CachedDownSensor ??= s;
+                    if (Direction(s.Name) == "NET.Up") state.CachedUpSensor ??= s;
+                    if (Direction(s.Name) == "NET.Down") state.CachedDownSensor ??= s;
                 }
             }
             long lhmUpDelta = (long)((state.CachedUpSensor?.Value ?? 0) * seconds);
@@ -374,10 +308,11 @@ namespace SlimMonitor.src.SystemServices
                     // 匹配错误
                     finalUp = lhmUpDelta;
                     finalDown = lhmDownDelta;
-                    state.NativeAdapter = null; 
+                    if (++state.Missing >= 3) state.NativeAdapter = null;
                 }
                 else
                 {
+                    state.Missing = 0;
                     finalUp = nativeUpDelta;
                     finalDown = nativeDownDelta;
                 }
@@ -390,11 +325,11 @@ namespace SlimMonitor.src.SystemServices
 
             // ★★★ [新增] 忽略内网流量 (SMB) ★★★
             // 如果用户开启了此选项，且计数器已就绪，则从总流量中扣除 SMB 流量
-            if (cfg.IgnoreSmbTraffic)
+            if (cfg.IgnoreSmbTraffic && _singleAdapter)
             {
                 if (_perfManager.IsInitialized)
                 {
-                    // 获取估算的 SMB 流量 (内部已包含 1.1 倍的协议开销补偿)
+                    // 获取估算的 SMB 流量 (内部已包含 1.2 倍的协议开销补偿)
                     var smb = _perfManager.GetEstimatedSmbBytes(seconds);
                     
                     if (smb.UpBytes > 0 || smb.DownBytes > 0)
@@ -422,88 +357,37 @@ namespace SlimMonitor.src.SystemServices
             }
         }
 
+        private bool _singleAdapter;
+
         private void MatchNativeNetworkAdapter(string lhmName, NetworkState state)
         {
             if (state.NativeAdapter != null) return;
-            if ((DateTime.Now - state.LastMatchAttempt).TotalSeconds < 10) return;
-            state.LastMatchAttempt = DateTime.Now;
+            if (Environment.TickCount64 - state.LastMatchAttempt < 10000) return;
+            state.LastMatchAttempt = Environment.TickCount64;
 
             try
             {
                 var nics = NetworkInterface.GetAllNetworkInterfaces();
                 
-                // 预先分配令牌列表容量
-                var lhmTokens = new List<string>(capacity: 10);
-                SplitTokens(lhmName, lhmTokens);
-
+                _singleAdapter = nics.Count(n => n.OperationalStatus == OperationalStatus.Up &&
+                    n.NetworkInterfaceType != NetworkInterfaceType.Loopback && !IsVirtualNetwork(n.Description)) == 1;
+                var exact = nics.FirstOrDefault(n => n.Name.Equals(lhmName, StringComparison.OrdinalIgnoreCase))
+                    ?? nics.FirstOrDefault(n => n.Description.Equals(lhmName, StringComparison.OrdinalIgnoreCase));
+                if (exact != null) { SetNativeAdapter(exact, state); return; }
+                if (lhmName.Length <= 5) return;
+                var tokens = lhmName.Split(_tokenSeparators, StringSplitOptions.RemoveEmptyEntries)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
                 foreach (var nic in nics)
                 {
-                    // 1. 匹配连接名称
-                    if (nic.Name.Equals(lhmName, StringComparison.OrdinalIgnoreCase)) { SetNativeAdapter(nic, state); return; }
-                    // 2. 匹配硬件描述
-                    if (nic.Description.Equals(lhmName, StringComparison.OrdinalIgnoreCase)) { SetNativeAdapter(nic, state); return; }
-                    // 3. 模糊匹配
-                    if (lhmTokens.Count > 0 && lhmName.Length > 5) 
-                    {
-                        var nicTokens = new List<string>(capacity: 10);
-                        SplitTokens(nic.Description, nicTokens);
-                        
-                        // 优化匹配算法，减少内存分配
-                        int matchCount = 0;
-                        foreach (var token in lhmTokens)
-                        {
-                            if (nicTokens.Contains(token, StringComparer.OrdinalIgnoreCase))
-                            {
-                                matchCount++;
-                                if (matchCount > 2) break; // 提前退出，满足条件即可
-                            }
-                        }
-                        
-                        if (matchCount > 2 && (double)matchCount / lhmTokens.Count > 0.6)
-                        {
-                            SetNativeAdapter(nic, state); 
-                            return;
-                        }
-                    }
+                    int matches = nic.Description.Split(_tokenSeparators, StringSplitOptions.RemoveEmptyEntries)
+                        .Distinct(StringComparer.OrdinalIgnoreCase).Count(tokens.Contains);
+                    if (matches > 2 && matches > tokens.Count * .6) { SetNativeAdapter(nic, state); return; }
                 }
             }
             catch { state.NativeAdapter = null; }
         }
         private static readonly char[] _tokenSeparators = { ' ', '(', ')', '[', ']', '-', '_', '#' };
         // 优化的SplitTokens方法，使用预分配的列表减少内存分配
-        private void SplitTokens(string input, List<string> result)
-        {
-            result.Clear();
-            int startIndex = 0;
-            int length = input.Length;
-            //char[] _tokenSeparators = { ' ', '(', ')', '[', ']', '-', '_', '#' };
-            
-            for (int i = 0; i < length; i++)
-            {
-                if (Array.IndexOf(_tokenSeparators, input[i]) >= 0)
-                {
-                    if (i > startIndex)
-                    {
-                        result.Add(UIUtils.Intern(input.Substring(startIndex, i - startIndex)));
-                    }
-                    startIndex = i + 1;
-                }
-            }
-            
-            if (startIndex < length)
-            {
-                result.Add(UIUtils.Intern(input.Substring(startIndex)));
-            }
-        }
-        
-        // 保持向后兼容性
-        private List<string> SplitTokens(string input)
-        {
-            var result = new List<string>(capacity: 10);
-            SplitTokens(input, result);
-            return result;
-        }
-
         private void SetNativeAdapter(NetworkInterface nic, NetworkState state)
         {
             state.NativeAdapter = nic;
@@ -516,7 +400,7 @@ namespace SlimMonitor.src.SystemServices
             catch { state.NativeAdapter = null; }
         }
 
-        private bool IsVirtualNetwork(string name)
+        private static bool IsVirtualNetwork(string name)
         {
             foreach (var k in _virtualNicKW)
             {
@@ -525,8 +409,8 @@ namespace SlimMonitor.src.SystemServices
             return false;
         }
 
-        private static readonly string[] _upKW = { "upload", "up", "sent", "send", "tx", "transmit" };
-        private static readonly string[] _downKW = { "download", "down", "received", "receive", "rx" };
-        private static readonly string[] _virtualNicKW = { "virtual", "vmware", "hyper-v", "hyper v", "vbox", "loopback", "tunnel", "tap", "tun", "bluetooth", "zerotier", "tailscale", "wan miniport" };
+        private static readonly string[] _upKW = { "upload", "uploaded", "up", "sent", "send", "tx", "transmit" };
+        private static readonly string[] _downKW = { "download", "downloaded", "down", "received", "receive", "rx" };
+        private static readonly string[] _virtualNicKW = { "virtual", "vmware", "hyper-v", "hyper v", "vbox", "loopback", "tunnel", "tap", "tun", "bluetooth", "zerotier", "tailscale", "wan miniport", "vethernet", "docker", "wsl", "wireguard", "npcap" };
     }
 }

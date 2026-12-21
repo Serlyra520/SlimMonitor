@@ -14,10 +14,10 @@ public sealed record CanvasMetric
 
     public void Place(Rectangle r, CanvasLayout canvas)
     {
-        int width = Math.Clamp(r.Width, 56, canvas.Width);
-        int height = Math.Clamp(r.Height, 24, canvas.Height);
-        Bounds = new Rectangle(Math.Clamp(r.X, 0, canvas.Width - width),
-            Math.Clamp(r.Y, 0, canvas.Height - height), width, height);
+        int w = Math.Max(1, canvas.Width), h = Math.Max(1, canvas.Height);
+        int width = Math.Clamp(r.Width, Math.Min(56, w), w);
+        int height = Math.Clamp(r.Height, Math.Min(24, h), h);
+        Bounds = new Rectangle(Math.Clamp(r.X, 0, w - width), Math.Clamp(r.Y, 0, h - height), width, height);
     }
 }
 

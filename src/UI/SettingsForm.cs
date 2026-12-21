@@ -97,9 +97,9 @@ namespace SlimMonitor.src.UI
             var btnApply = new LiteButton(LanguageManager.T("Menu.Apply"), false);
             var btnReset = new LiteButton(LanguageManager.T("Menu.Reset"), false) { ForeColor = UIColors.TextSub, BackColor = UIColors.MainBg };
 
-            btnOk.Click += (s, e) => { if (!ApplySettings()) return; this.DialogResult = DialogResult.OK; this.Close(); };
+            btnOk.Click += async (s, e) => { if (!await ApplySettings()) return; this.DialogResult = DialogResult.OK; this.Close(); };
             btnCancel.Click += (s, e) => { this.DialogResult = DialogResult.Cancel; this.Close(); };
-            btnApply.Click += (s, e) => { ApplySettings(); };
+            btnApply.Click += async (s, e) => await ApplySettings();
             
             btnReset.Click += (s, e) => 
             {
@@ -109,8 +109,9 @@ namespace SlimMonitor.src.UI
                     {
                         Settings.GlobalBlockSave = true;
                         SettingsHelper.DeleteStoredSettings();
-                        Application.Restart();
-                        Environment.Exit(0);
+                        Program.RestartRequested = true;
+                        Close();
+                        _mainForm.BeginInvoke(_mainForm.Close);
                     }
                     catch (Exception ex) { Settings.GlobalBlockSave = false; MessageBox.Show(ex.Message); }
                 }
@@ -250,9 +251,10 @@ namespace SlimMonitor.src.UI
             finally { _pnlContent.ResumeLayout(true); }
         }
 
-        private bool ApplySettings()
+        private async Task<bool> ApplySettings()
         {
             bool oldAutoStart = _cfg.AutoStart;
+            bool languageChanged = _cfg.Language != _draftCfg.Language;
 
             if (_currentKey == "Monitor")
             {
@@ -261,11 +263,7 @@ namespace SlimMonitor.src.UI
             
             // ★★★ Draft 机制核心：提交事务 ★★★
             // 1. 全局校验 (防止全隐藏死锁)
-            bool noInteractiveWindow = 
-                (_draftCfg.HideMainForm || _draftCfg.ClickThrough) && 
-                (!_draftCfg.ShowTaskbar || _draftCfg.TaskbarClickThrough) &&
-                _draftCfg.HideTrayIcon;
-
+            bool noInteractiveWindow = AppActions.NeedsTray(_draftCfg);
             if (noInteractiveWindow)
             {
                 // 自动纠正：如果所有可交互入口都被封死（隐藏或穿透+隐藏托盘），强制显示托盘
@@ -280,15 +278,36 @@ namespace SlimMonitor.src.UI
                 return false;
             }
 
+            if (oldAutoStart != _draftCfg.AutoStart)
+            {
+                Enabled = false;
+                try { await Task.Run(() => SlimMonitor.src.SystemServices.AutoStart.Set(_draftCfg.AutoStart)); }
+                catch (Exception ex)
+                {
+                    _mainForm.TryHotkey(_cfg.OverlayHotkey);
+                    DiagnosticsLog.Write("AutoStart", ex);
+                    if (!IsDisposed) MessageBox.Show(this, LanguageManager.T("Editor.TaskFailed") + "\n" + ex.Message, Text);
+                    return false;
+                }
+                finally { if (!IsDisposed) Enabled = true; }
+                if (IsDisposed) return false;
+            }
+
             // 2. 合并变更到 Live Settings
             SettingsChanger.Merge(_cfg, _draftCfg);
-            bool autoStartChanged = oldAutoStart != _cfg.AutoStart;
+
 
             // 3. 持久化保存
             _cfg.Save();
             
             // 4. 应用副作用 (刷新界面)
-            AppActions.ApplyAllSettings(_cfg, _mainForm, _ui, autoStartChanged);
+            AppActions.ApplyAllSettings(_cfg, _mainForm, _ui);
+            if (languageChanged)
+            {
+                string page = _currentKey;
+                Close();
+                _mainForm.BeginInvoke(() => _mainForm.OpenSettings(page));
+            }
             return true;
 
         }

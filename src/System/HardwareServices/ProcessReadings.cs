@@ -12,10 +12,10 @@ internal sealed class ProcessReadings : IDisposable
     private ProcessTraffic? _traffic;
     private long _retryTraffic;
 
-    public void Read(ExtraMetric[] metrics, Dictionary<string, float> results)
+    public void Read(ExtraMetric[] metrics, Dictionary<string, double> results)
     {
         long now = Environment.TickCount64;
-        double elapsed = now - _previousTime;
+        double elapsed = _previousTime == 0 ? 0 : now - _previousTime;
         _previousTime = now;
         var next = new Dictionary<int, (long, double)>();
         bool measureGpu = metrics.Any(m => m.Kind == "ProcessGpu");
@@ -36,52 +36,67 @@ internal sealed class ProcessReadings : IDisposable
         }
 
         var observed = new HashSet<int>();
-        foreach (var group in metrics.Where(m => m.IsProcess).GroupBy(m => m.Target, StringComparer.OrdinalIgnoreCase))
+        var groups = metrics.Where(m => m.IsProcess).GroupBy(m => m.Target, StringComparer.OrdinalIgnoreCase).ToArray();
+        var processes = groups.Length switch
         {
-            var ids = new HashSet<int>();
-            long ram = 0;
-            double cpu = 0;
-            bool cpuReady = false, ramReady = false;
-            foreach (var p in Process.GetProcessesByName(group.Key))
+            0 => Array.Empty<Process>(),
+            1 => Process.GetProcessesByName(groups[0].Key),
+            _ => Process.GetProcesses()
+        };
+        try
+        {
+            var lookup = processes.ToLookup(p =>
             {
-                using (p)
+                try { return p.ProcessName; }
+                catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { return ""; }
+            }, StringComparer.OrdinalIgnoreCase);
+            foreach (var group in groups)
+            {
+                var ids = new HashSet<int>();
+                long ram = 0;
+                double cpu = 0;
+                bool cpuReady = false, ramReady = false;
+                foreach (var p in lookup[group.Key])
                 {
-                    try
                     {
-                        int id = p.Id;
-                        ids.Add(id);
-                        ram += p.WorkingSet64;
-                        ramReady = true;
-                        long started = p.StartTime.Ticks;
-                        double total = p.TotalProcessorTime.TotalMilliseconds;
-                        next[id] = (started, total);
-                        if (_last.TryGetValue(id, out var last) && last.Started == started && elapsed > 0)
+                        try
                         {
-                            cpu += Math.Max(0, total - last.Cpu);
-                            cpuReady = true;
+                            int id = p.Id;
+                            ids.Add(id);
+                            ram += p.WorkingSet64;
+                            ramReady = true;
+                            long started = p.StartTime.Ticks;
+                            double total = p.TotalProcessorTime.TotalMilliseconds;
+                            next[id] = (started, total);
+                            if (_last.TryGetValue(id, out var last) && last.Started == started && elapsed > 0)
+                            {
+                                cpu += Math.Max(0, total - last.Cpu);
+                                cpuReady = true;
+                            }
                         }
+                        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+                        { Debug.WriteLine(e.Message); }
                     }
-                    catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
-                    { Debug.WriteLine(e.Message); }
+                }
+                if (ids.Count == 0) continue;
+                observed.UnionWith(ids);
+                var rates = _traffic?.Buckets.Read(ids, elapsed);
+                foreach (var metric in group)
+                {
+                    double? value = metric.Kind switch
+                    {
+                        "ProcessCpu" when cpuReady => (float)Math.Min(100, cpu * 100 / (elapsed * Environment.ProcessorCount)),
+                        "ProcessRam" when ramReady => ram,
+                        "ProcessGpu" when gpu != null => BusiestEngine(gpu, ids),
+                        "ProcessUp" => rates?.Up,
+                        "ProcessDown" => rates?.Down,
+                        _ => null
+                    };
+                    if (value.HasValue) results[metric.Key] = value.Value;
                 }
             }
-            if (ids.Count == 0) continue;
-            observed.UnionWith(ids);
-            var rates = _traffic?.Buckets.Read(ids, elapsed);
-            foreach (var metric in group)
-            {
-                float? value = metric.Kind switch
-                {
-                    "ProcessCpu" when cpuReady => (float)Math.Min(100, cpu * 100 / (elapsed * Environment.ProcessorCount)),
-                    "ProcessRam" when ramReady => ram,
-                    "ProcessGpu" when gpu != null => BusiestEngine(gpu, ids),
-                    "ProcessUp" => rates?.Up,
-                    "ProcessDown" => rates?.Down,
-                    _ => null
-                };
-                if (value.HasValue) results[metric.Key] = value.Value;
-            }
         }
+        finally { foreach (var process in processes) process.Dispose(); }
         _traffic?.Buckets.Track(observed);
         _last = next;
     }
@@ -146,7 +161,11 @@ internal sealed class ProcessTraffic : IDisposable
         }
     }
 
-    public void Dispose() => _session.Dispose();
+    public void Dispose()
+    {
+        _session.Dispose();
+        _worker.Wait(1000);
+    }
 }
 
 internal sealed class TrafficBuckets

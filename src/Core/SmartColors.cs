@@ -31,7 +31,8 @@ internal static class SmartColors
         static double Cube(double x) => x * x * x;
         static int Channel(double x) => (int)Math.Round(255 * (x <= .0031308 ? 12.92 * x : 1.055 * Math.Pow(x, 1 / 2.4) - .055));
 
-        while (true)
+        l = double.IsFinite(l) ? Math.Clamp(l, 0, 1) : .5;
+        for (int attempt = 0; attempt < 96; attempt++)
         {
             double a = chroma * cos, b = chroma * sin;
             double x = Cube(l + .3963377774 * a + .2158037573 * b);
@@ -44,5 +45,6 @@ internal static class SmartColors
                 return $"#{Channel(red):X2}{Channel(green):X2}{Channel(blue):X2}";
             chroma *= .90;
         }
+        return l > .5 ? "#FFFFFF" : "#000000";
     }
 }

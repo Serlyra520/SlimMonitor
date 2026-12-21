@@ -82,7 +82,6 @@ namespace SlimMonitor.src.Core
         public double Value { get; set; } = 10.5;
 
         public bool Bold { get; set; } = true;
-        public int ItemSize { get; internal set; }
     }
 
     /// <summary>
@@ -156,52 +155,46 @@ namespace SlimMonitor.src.Core
         }
 
         // 运行期字体（Json 忽略）
-        [JsonIgnore] public Font FontTitle = SystemFonts.CaptionFont;
-        [JsonIgnore] public Font FontGroup = SystemFonts.CaptionFont;
-        [JsonIgnore] public Font FontItem = SystemFonts.CaptionFont;
-        [JsonIgnore] public Font FontValue = SystemFonts.CaptionFont;
-        [JsonIgnore] public Font FontTaskbar = SystemFonts.CaptionFont;
+        [JsonIgnore] public Font FontTitle = SystemFonts.DefaultFont;
+        [JsonIgnore] public Font FontGroup = SystemFonts.DefaultFont;
+        [JsonIgnore] public Font FontItem = SystemFonts.DefaultFont;
+        [JsonIgnore] public Font FontValue = SystemFonts.DefaultFont;
 
         // ===== 任务栏字体(写死硬编码，用来被调用) =====
         
         /// <summary>
         /// 构建 4 类字体。bold 对四类统一生效；scale 做软限制（0.5~3.0）。
         /// </summary>
-        public void BuildFonts()
+        public void BuildFonts() => BuildFonts(1);
+
+        private void BuildFonts(float scale)
         {
-            try
+            DisposeFonts();
+            var style = Font.Bold ? FontStyle.Bold : FontStyle.Regular;
+            var family = string.IsNullOrWhiteSpace(Font.ValueFamily) ? Font.Family : Font.ValueFamily;
+            Font Create(string name, double size)
             {
-                var style = Font.Bold ? FontStyle.Bold : FontStyle.Regular;
-                FontTitle = new Font(Font.Family, (float)Font.Title, style);
-                FontGroup = new Font(Font.Family, (float)Font.Group, style);
-                FontItem = new Font(Font.Family, (float)Font.Item, style);
-                
-                var valueFamily = string.IsNullOrWhiteSpace(Font.ValueFamily) ? Font.Family : Font.ValueFamily;
-                FontValue = new Font(valueFamily, (float)Font.Value, style);
+                float points = SafeSize((float)size * scale);
+                try { return new Font(name, points, style); }
+                catch (ArgumentException) { return new Font(SystemFonts.DefaultFont.FontFamily, points, style); }
             }
-            catch
-            {
-                FontTitle = FontGroup = FontItem = FontValue = SystemFonts.CaptionFont;
-            }
+            FontTitle = Create(Font.Family, Font.Title);
+            FontGroup = Create(Font.Family, Font.Group);
+            FontItem = Create(Font.Family, Font.Item);
+            FontValue = Create(family, Font.Value);
         }
+
+        internal static float SafeSize(float size) => float.IsFinite(size) ? Math.Clamp(size, 4, 256) : 9;
+
         public void Scale(float dpiScale, float userScale, float? textScale = null)
         {
-            Layout.LayoutScale = dpiScale * userScale;
+            if (!float.IsFinite(dpiScale) || dpiScale <= 0) dpiScale = 1;
+            if (!float.IsFinite(userScale) || userScale <= 0) userScale = 1;
+            Layout.LayoutScale = Math.Clamp(dpiScale * userScale, .1f, 12);
             Layout.Scale(Layout.LayoutScale);
-
-            var style = Font.Bold ? FontStyle.Bold : FontStyle.Regular;
-            var valueFamily = string.IsNullOrWhiteSpace(Font.ValueFamily) ? Font.Family : Font.ValueFamily;
-            float f = textScale ?? (userScale <= 0 ? 1.0f : userScale);
-
-            // ★★★ 关键：先销毁旧的缩放字体，防止句柄泄露 ★★★
-            DisposeFonts(); 
-
-            // 创建新比例的字体
-            FontTitle = new Font(Font.Family, (float)Font.Title * f, style);
-            FontGroup = new Font(Font.Family, (float)Font.Group * f, style);
-            FontItem = new Font(Font.Family, (float)Font.Item * f, style);
-            FontValue = new Font(valueFamily, (float)Font.Value * f, style);
+            BuildFonts(textScale is > 0 ? textScale.Value : userScale);
         }
+
         public void DisposeFonts()
         {
             // 只有非系统字体才需要 Dispose
@@ -209,6 +202,7 @@ namespace SlimMonitor.src.Core
             if (FontGroup != null && !FontGroup.IsSystemFont) FontGroup.Dispose();
             if (FontItem != null && !FontItem.IsSystemFont) FontItem.Dispose();
             if (FontValue != null && !FontValue.IsSystemFont) FontValue.Dispose();
+            FontTitle = FontGroup = FontItem = FontValue = SystemFonts.DefaultFont;
         }
 
     }
@@ -251,11 +245,18 @@ namespace SlimMonitor.src.Core
             ["SolarAmber_Warm"] = "4E8A07CDA92FB9F39C7967765C3FF21455AE1B6ECA50BFE56473E18150844C14",
         };
 
+        private static readonly Dictionary<string, (DateTime Stamp, long Size, bool Retired)> CheckedFiles = new();
         private static bool IsRetired(string name, string path)
         {
             if (!Retired.TryGetValue(name, out var checksum)) return false;
+            var file = new FileInfo(path);
+            lock (_lock)
+                if (CheckedFiles.TryGetValue(path, out var old) && old.Stamp == file.LastWriteTimeUtc && old.Size == file.Length)
+                    return old.Retired;
             var content = File.ReadAllText(path).ReplaceLineEndings("\n");
-            return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(content))) == checksum;
+            bool retired = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(content))) == checksum;
+            lock (_lock) CheckedFiles[path] = (file.LastWriteTimeUtc, file.Length, retired);
+            return retired;
         }
 
         public static IEnumerable<string> GetAvailableThemes()
@@ -285,7 +286,9 @@ namespace SlimMonitor.src.Core
         {
             using var stream = typeof(ThemeManager).Assembly.GetManifestResourceStream($"Themes.{name}.json")
                 ?? throw new FileNotFoundException(name);
-            return JsonSerializer.Deserialize<Theme>(stream, Options) ?? throw new JsonException(name);
+            var theme = JsonSerializer.Deserialize<Theme>(stream, Options);
+            if (theme?.Layout == null || theme.Color == null || theme.Font == null) throw new JsonException(name);
+            return theme;
         }
 
         internal static Theme Read(string name, bool automatic = false)
@@ -328,7 +331,7 @@ namespace SlimMonitor.src.Core
                 return Color.Transparent;
 
             // ★★★ 修改：使用 UIUtils 的全局池 ★★★
-            string key = UIUtils.Intern(colorStr);
+            string key = colorStr;
             
             lock (_lock)
             {
@@ -340,36 +343,20 @@ namespace SlimMonitor.src.Core
             if (colorStr.StartsWith('#'))
             {
                 ReadOnlySpan<char> hex = colorStr.AsSpan(1);
-                try {
-                    if (hex.Length == 6)
-                    {
-                        int r = Convert.ToInt32(hex.Slice(0, 2).ToString(), 16);
-                        int g = Convert.ToInt32(hex.Slice(2, 2).ToString(), 16);
-                        int b = Convert.ToInt32(hex.Slice(4, 2).ToString(), 16);
-                        color = Color.FromArgb(r, g, b);
-                    }
-                    else if (hex.Length == 8)
-                    {
-                        int a = Convert.ToInt32(hex.Slice(0, 2).ToString(), 16);
-                        int r = Convert.ToInt32(hex.Slice(2, 2).ToString(), 16);
-                        int g = Convert.ToInt32(hex.Slice(4, 2).ToString(), 16);
-                        int b = Convert.ToInt32(hex.Slice(6, 2).ToString(), 16);
-                        color = Color.FromArgb(a, r, g, b);
-                    }
-                    else
-                    {
-                        color = Color.Transparent;
-                    }
-                } catch { color = Color.Transparent; }
+                color = hex.Length is 6 or 8 && int.TryParse(hex, System.Globalization.NumberStyles.AllowHexSpecifier,
+                    System.Globalization.CultureInfo.InvariantCulture, out var argb)
+                    ? Color.FromArgb(hex.Length == 6 ? argb | unchecked((int)0xff000000) : argb) : Color.Transparent;
             }
             else
             {
                 color = Color.FromName(colorStr);
+                if (!color.IsKnownColor) color = Color.Transparent;
             }
 
             // 🔒 写缓存加锁
             lock (_lock)
             {
+                if (_colorCache.Count >= 512) _colorCache.Clear();
                 _colorCache[key] = color;
             }
             return color;

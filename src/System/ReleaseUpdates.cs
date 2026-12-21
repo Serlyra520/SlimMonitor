@@ -27,35 +27,47 @@ internal static class ReleaseUpdates
         checkedAt > now || now - checkedAt >= TimeSpan.FromDays(1)
             ? TimeSpan.Zero : TimeSpan.FromDays(1) - (now - checkedAt);
 
-    // 返回 null 表示请求失败。只取稳定版本号，打开页面时固定使用本仓库地址。
-    internal static async Task<string?> CheckAsync(Settings cfg, HttpMessageHandler? handler = null)
+    internal readonly record struct Result(string? Tag, int? Status);
+    private static readonly HttpClient Client = CreateClient(new HttpClientHandler { AllowAutoRedirect = false });
+
+    private static HttpClient CreateClient(HttpMessageHandler handler)
+    {
+        var client = new HttpClient(handler)
+        {
+            Timeout = TimeSpan.FromSeconds(10),
+            MaxResponseContentBufferSize = 1024 * 1024
+        };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("SlimMonitor/" + Current);
+        client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+        return client;
+    }
+
+    internal static void Remember(Settings cfg, string tag)
+    {
+        cfg.LatestRelease = tag;
+        cfg.LastUpdateCheckUtc = DateTime.UtcNow;
+        cfg.Save();
+    }
+
+    internal static async Task<Result> CheckAsync(CancellationToken token, HttpMessageHandler? handler = null)
     {
         try
         {
-            using var client = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false })
-            {
-                Timeout = TimeSpan.FromSeconds(10),
-                MaxResponseContentBufferSize = 1024 * 1024
-            };
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("SlimMonitor/" + Current);
-            client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
-            using var response = await client.GetAsync(Endpoint);
-            if (!response.IsSuccessStatusCode) return null;
-            using var json = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync());
+            using var testClient = handler == null ? null : CreateClient(handler);
+            using var response = await (testClient ?? Client).GetAsync(Endpoint, token);
+            if (!response.IsSuccessStatusCode) return new(null, (int)response.StatusCode);
+            using var json = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token));
             var root = json.RootElement;
             if (!root.TryGetProperty("draft", out var draft) || draft.ValueKind != JsonValueKind.False ||
                 !root.TryGetProperty("prerelease", out var preview) || preview.ValueKind != JsonValueKind.False ||
-                !root.TryGetProperty("tag_name", out var tag) || tag.ValueKind != JsonValueKind.String) return null;
+                !root.TryGetProperty("tag_name", out var tag) || tag.ValueKind != JsonValueKind.String) return default;
             string name = tag.GetString()!;
-            if (!Version.TryParse(name.TrimStart('v', 'V'), out _)) return null;
-            cfg.LatestRelease = name;
-            cfg.LastUpdateCheckUtc = DateTime.UtcNow;
-            cfg.Save();
-            return name;
+            return Version.TryParse(name.TrimStart('v', 'V'), out _) ? new(name, (int)response.StatusCode) : default;
         }
-        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException)
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException)
         {
-            return null;
+            System.Diagnostics.Debug.WriteLine(ex.Message);
+            return default;
         }
     }
 }

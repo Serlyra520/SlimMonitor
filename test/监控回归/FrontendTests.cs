@@ -333,7 +333,7 @@ internal static class FrontendTests
         var dark = editor.BackColor;
         foreach (string tab in new[] { "字体", "布局", "颜色" })
             Children(editor).OfType<Button>().Single(b => b.Text == tab).PerformClick();
-        Check((string)themes.SelectedItem == "松墨" && dark == UIColors.MainBg && ReferenceEquals(ThemeManager.Current, theme),
+        Check(themes.SelectedItem is "松墨" && dark == UIColors.MainBg && ReferenceEquals(ThemeManager.Current, theme),
             "monitor theme isolated");
         editor.Close();
     }

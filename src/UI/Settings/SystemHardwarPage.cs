@@ -34,21 +34,23 @@ namespace SlimMonitor.src.UI.SettingsPage
                     lock (monitor.SyncLock)
                     {
                         var pc = monitor.ComputerInstance;
-                        return (Disks: HardwareScanner.ListAllDisks(pc), Nets: HardwareScanner.ListAllNetworks(pc),
-                            Gpus: HardwareScanner.ListAllGpuOptions(pc), Fans: HardwareScanner.ListAllFans(pc, monitor.SyncLock),
-                            Board: HardwareScanner.ListAllMoboTemps(pc, monitor.SyncLock));
+                        return (Disks: HardwareScanner.Devices(pc, h => h.HardwareType == LibreHardwareMonitor.Hardware.HardwareType.Storage),
+                            Nets: HardwareScanner.Devices(pc, h => h.HardwareType == LibreHardwareMonitor.Hardware.HardwareType.Network),
+                            Gpus: HardwareScanner.Devices(pc, HardwareScanner.IsGpuHardware),
+                            Fans: HardwareScanner.BoardOptions(pc, LibreHardwareMonitor.Hardware.SensorType.Fan),
+                            Board: HardwareScanner.BoardOptions(pc, LibreHardwareMonitor.Hardware.SensorType.Temperature));
                     }
                 });
                 this.PostToUi(() =>
                 {
-                    string auto = LanguageManager.T("Menu.Auto");
-                    void Fill(LiteComboBox box, List<string> values, string current)
+                    void Fill(LiteComboBox box, List<HardwareScanner.Option> options, string current)
                     {
                         box.Inner.BeginUpdate();
                         box.Items.Clear();
-                        box.Items.Add(auto);
-                        box.Items.AddRange(values.ToArray());
-                        box.SelectedIndex = Math.Max(0, box.Items.IndexOf(current));
+                        box.AddItem(LanguageManager.T("Menu.Auto"), "");
+                        foreach (var option in options) box.AddItem(option.Label, option.Value);
+                        var legacy = options.Where(o => o.Name.Equals(current, StringComparison.OrdinalIgnoreCase)).ToArray();
+                        box.SelectValue(legacy.Length == 1 ? legacy[0].Value : current);
                         box.Inner.EndUpdate();
                     }
 
@@ -58,13 +60,7 @@ namespace SlimMonitor.src.UI.SettingsPage
                     Fill(_cbFanCpu, data.Fans, Config.PreferredCpuFan);
                     Fill(_cbFanPump, data.Fans, Config.PreferredCpuPump);
                     Fill(_cbFanCase, data.Fans, Config.PreferredCaseFan);
-                    _cbGpu.Inner.BeginUpdate();
-                    _cbGpu.Items.Clear();
-                    _cbGpu.AddItem(auto, "");
-                    foreach (var gpu in data.Gpus) _cbGpu.AddItem(gpu.Label, gpu.Value);
-                    var byName = data.Gpus.Where(g => string.Equals(g.Name, Config.PreferredGpu, StringComparison.OrdinalIgnoreCase)).ToList();
-                    _cbGpu.SelectValue(byName.Count == 1 ? byName[0].Value : Config.PreferredGpu);
-                    _cbGpu.Inner.EndUpdate();
+                    Fill(_cbGpu, data.Gpus, Config.PreferredGpu);
                 });
             }
             catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.Message); }
@@ -154,30 +150,20 @@ namespace SlimMonitor.src.UI.SettingsPage
             var strAuto = LanguageManager.T("Menu.Auto");
             group.AddToggle(this, "Extra.ScanPowerDevices", () => Config.ScanPowerDevices, value => Config.ScanPowerDevices = value);
             group.AddToggle(this, "Extra.ScanControllers", () => Config.ScanControllers, value => Config.ScanControllers = value);
-            _cbDisk = group.AddCombo(this, "Menu.DiskSource", [strAuto],
-                () => Config.PreferredDisk,
-                v => Config.PreferredDisk = (v == strAuto ? "" : v));
-
-            _cbNet = group.AddCombo(this, "Menu.NetworkSource", [strAuto],
-                () => Config.PreferredNetwork,
-                v => Config.PreferredNetwork = (v == strAuto ? "" : v));
-
-            _cbGpu = group.AddComboPair(this, LanguageManager.T("Menu.GpuSource"),
-                [(strAuto, "")],
-                () => Config.PreferredGpu,
-                v => Config.PreferredGpu = v ?? "");
-
-            _cbMobo = group.AddCombo(this, "Items.MOBO.Temp", [strAuto],
-                () => Config.PreferredMoboTemp, v => Config.PreferredMoboTemp = (v == strAuto ? "" : v));
-
-            _cbFanCpu = group.AddCombo(this, "Items.CPU.Fan", [strAuto],
-                () => Config.PreferredCpuFan, v => Config.PreferredCpuFan = (v == strAuto ? "" : v));
-
-            _cbFanPump = group.AddCombo(this, "Items.CPU.Pump", [strAuto],
-                () => Config.PreferredCpuPump, v => Config.PreferredCpuPump = (v == strAuto ? "" : v));
-
-            _cbFanCase = group.AddCombo(this, "Items.CASE.Fan", [strAuto],
-                () => Config.PreferredCaseFan, v => Config.PreferredCaseFan = (v == strAuto ? "" : v));
+            _cbDisk = group.AddComboPair(this, LanguageManager.T("Menu.DiskSource"), [(strAuto, "")],
+                () => Config.PreferredDisk, v => Config.PreferredDisk = v ?? "");
+            _cbNet = group.AddComboPair(this, LanguageManager.T("Menu.NetworkSource"), [(strAuto, "")],
+                () => Config.PreferredNetwork, v => Config.PreferredNetwork = v ?? "");
+            _cbGpu = group.AddComboPair(this, LanguageManager.T("Menu.GpuSource"), [(strAuto, "")],
+                () => Config.PreferredGpu, v => Config.PreferredGpu = v ?? "");
+            _cbMobo = group.AddComboPair(this, LanguageManager.T("Items.MOBO.Temp"), [(strAuto, "")],
+                () => Config.PreferredMoboTemp, v => Config.PreferredMoboTemp = v ?? "");
+            _cbFanCpu = group.AddComboPair(this, LanguageManager.T("Items.CPU.Fan"), [(strAuto, "")],
+                () => Config.PreferredCpuFan, v => Config.PreferredCpuFan = v ?? "");
+            _cbFanPump = group.AddComboPair(this, LanguageManager.T("Items.CPU.Pump"), [(strAuto, "")],
+                () => Config.PreferredCpuPump, v => Config.PreferredCpuPump = v ?? "");
+            _cbFanCase = group.AddComboPair(this, LanguageManager.T("Items.CASE.Fan"), [(strAuto, "")],
+                () => Config.PreferredCaseFan, v => Config.PreferredCaseFan = v ?? "");
         }
 
         private void CreateCalibrationCard(LiteSettingsGroup group)
@@ -193,9 +179,9 @@ namespace SlimMonitor.src.UI.SettingsPage
                 {
                     string text = input.Inner.Text.Trim();
                     if (text.Length == 0) Config.ManualLimits.Remove(rule.Key);
-                    else if (float.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out float value)
-                        && value >= 1 && float.IsFinite(value))
-                        Config.ManualLimits[rule.Key] = value;
+                    else if (LiteNumberInput.TryNumber(text, out double value)
+                        && value >= 1 && value <= rule.Ceiling)
+                        Config.ManualLimits[rule.Key] = (float)value;
                 };
                 input.Inner.Leave += (_, _) => input.Inner.Text = Manual();
                 group.AddItem(new LiteSettingsItem(LanguageManager.T("Items." + rule.Key), input));
@@ -216,7 +202,8 @@ namespace SlimMonitor.src.UI.SettingsPage
             group.AddLink(LanguageManager.T(installed ? "Menu.PawnInstalled" : "Menu.PawnMissing"), LanguageManager.T("Menu.DriverSetup"), () =>
             {
                 string setup = Path.Combine(AppContext.BaseDirectory, "resources", "PawnIO_setup.exe");
-                if (File.Exists(setup)) SlimMonitor.src.UI.Helpers.SystemActions.OpenUrl(setup);
+                if (File.Exists(setup)) SystemActions.OpenUrl(setup);
+                else MessageBox.Show(this, LanguageManager.T("Editor.MissingPawn"), "PawnIO");
             });
 
             if (!installed || HardwareMonitor.Instance?.CpuTemperatureMissing == true)

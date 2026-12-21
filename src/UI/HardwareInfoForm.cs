@@ -12,6 +12,9 @@ namespace SlimMonitor.src.UI
 {
     public class HardwareInfoForm : Form
     {
+        private readonly System.Windows.Forms.Timer _searchTimer = new() { Interval = 180 };
+        private readonly HashSet<string> _expanded = new();
+        private bool _waiting, _filtering;
         private LiteTreeView _tree;
         private System.Windows.Forms.Timer _refreshTimer;
         private Panel _headerPanel;
@@ -27,7 +30,7 @@ namespace SlimMonitor.src.UI
             this.Size = new Size(UIUtils.S(600), UIUtils.S(620)); // 稍微加宽一点
             this.StartPosition = FormStartPosition.CenterScreen;
             this.BackColor = Color.White;
-            this.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            this.Icon = Properties.Resources.AppIcon;
 
             // 搜索栏
             var pnlToolbar = new Panel { Dock = DockStyle.Top, Height = UIUtils.S(60), Padding = UIUtils.S(new Padding(20, 17, 20, 12)), BackColor = UIColors.MainBg };
@@ -37,7 +40,9 @@ namespace SlimMonitor.src.UI
                 Font = new Font("Microsoft YaHei UI", 9f), 
                 PlaceholderText = T("Search sensor name...", "搜索传感器名称...") 
             };
-            _searchInput.TextChanged += (s, e) => RebuildTree(_searchInput.Text.Trim());
+            _searchInput.TextChanged += (_, _) => { _searchTimer.Stop(); _searchTimer.Start(); };
+            _searchTimer.Tick += (_, _) => { _searchTimer.Stop(); RebuildTree(_searchInput.Text.Trim()); };
+            DpiChanged += (_, _) => { UIUtils.ScaleFactor = DeviceDpi / 96f; _headerPanel?.Invalidate(); };
             pnlToolbar.Controls.Add(_searchInput);
 
             // 表头
@@ -96,6 +101,7 @@ namespace SlimMonitor.src.UI
         private void UpdateVisibleNodesSmart()
         {
             if (!this.Visible || _tree.IsDisposed) return;
+            if (_waiting) { RebuildTree(_searchInput.Text.Trim()); return; }
             TreeNode node = _tree.TopNode;
             while (node != null)
             {
@@ -105,13 +111,13 @@ namespace SlimMonitor.src.UI
             }
         }
 
-        private void HeaderPanel_Paint(object sender, PaintEventArgs e)
+        private void HeaderPanel_Paint(object? sender, PaintEventArgs e)
         {
             var g = e.Graphics;
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             
             // 使用 ClientSize 确保不包含边框宽度
-            int w = _headerPanel.ClientSize.Width; 
+            int w = _tree.ClientSize.Width;
 
             // 1. 绘制底部分割线
             using (var pen = new Pen(Color.FromArgb(230, 230, 230)))
@@ -130,15 +136,15 @@ namespace SlimMonitor.src.UI
 
             // 计算各列的 X 坐标 (Left)
             int xIconLeft = w - rightMargin - iconWidth;
-            int xMaxLeft = xIconLeft - gap - colMaxW-20;
-            int xValueLeft = xMaxLeft - gap - colValW;
+            int xMaxLeft = w - rightMargin - UIUtils.S(25) - colMaxW;
+            int xValueLeft = xMaxLeft - UIUtils.S(20) - colValW;
 
             // --- 绘制文本 ---
             // 关键修复：添加 SingleLine | EndEllipsis 防止文字乱码换行
 
             // 2. 绘制 "Sensor" (左侧)
             // 使用 Rectangle 而不是 Point，并垂直居中，防止位置跑偏
-            Rectangle titleRect = new Rectangle(30, 0, xValueLeft - 10, _headerPanel.Height);
+            Rectangle titleRect = new Rectangle(UIUtils.S(30), 0, Math.Max(1, xValueLeft - UIUtils.S(40)), _headerPanel.Height);
             TextRenderer.DrawText(g, " " + T("Sensor", "传感器"), font, titleRect, UIColors.TextSub,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
 
@@ -156,24 +162,45 @@ namespace SlimMonitor.src.UI
 
         private void RebuildTree(string filter)
         {
+            var monitor = HardwareMonitor.Instance;
+            if (monitor == null || !Monitor.TryEnter(monitor.SyncLock)) { _waiting = true; return; }
             _tree.BeginUpdate();
-            _tree.Nodes.Clear();
-
-            var computer = HardwareMonitor.Instance?.ComputerInstance;
-            if (computer == null || computer.Hardware.Count == 0) 
+            try
             {
-                _tree.Nodes.Add(new TreeNode(T("Initializing...", "初始化中...")));
+                static IEnumerable<TreeNode> All(TreeNodeCollection nodes)
+                {
+                    foreach (TreeNode n in nodes)
+                    {
+                        yield return n;
+                        foreach (var sub in All(n.Nodes)) yield return sub;
+                    }
+                }
+                if (!_filtering && filter.Length != 0)
+                {
+                    _expanded.Clear();
+                    foreach (var n in All(_tree.Nodes)) if (n.IsExpanded) _expanded.Add(n.FullPath);
+                }
+                _tree.Nodes.Clear();
+                var hardware = monitor.ComputerInstance.Hardware;
+                _waiting = hardware.Count == 0;
+                if (_waiting) { _tree.Nodes.Add(T("Initializing...", "初始化中…")); return; }
+                bool searching = filter.Length != 0;
+                bool first = !searching && !_filtering;
+                foreach (var hw in hardware)
+                {
+                    AddHardwareNode(_tree.Nodes, hw, filter, searching, first);
+                    first = false;
+                }
+                if (_filtering && !searching)
+                    foreach (var n in All(_tree.Nodes)) if (_expanded.Contains(n.FullPath)) n.Expand();
+                _filtering = searching;
+            }
+            finally
+            {
                 _tree.EndUpdate();
-                return;
+                Monitor.Exit(monitor.SyncLock);
+                _headerPanel.Invalidate();
             }
-
-            bool isFirstHardware = true;
-            foreach (var hw in computer.Hardware)
-            {
-                AddHardwareNode(_tree.Nodes, hw, filter, !string.IsNullOrEmpty(filter), isFirstHardware && string.IsNullOrEmpty(filter));
-                isFirstHardware = false;
-            }
-            _tree.EndUpdate();
         }
 
         private void AddHardwareNode(TreeNodeCollection parentNodes, IHardware hw, string filter, bool isSearch, bool isFirstHardware)
@@ -243,39 +270,29 @@ namespace SlimMonitor.src.UI
             var node = _tree.SelectedNode;
             if (node == null) return;
 
-            if (type == "Name")
+            string? text;
+            var monitor = HardwareMonitor.Instance;
+            if (monitor == null) return;
+            lock (monitor.SyncLock)
             {
-                // ★★★ 智能复制逻辑 (升级版) ★★★
-                if (node.Tag is IHardware hw)
+                text = node.Tag switch
                 {
-                    // 1. 硬件/子硬件：使用与显示逻辑一致的“强力清洗”
-                    Clipboard.SetText(SanitizeHardwareName(hw.Name));
-                }
-                else if (node.Tag is ISensor s)
-                {
-                    // 2. 传感器：直接复制名称 (如 "CPU Core #1")
-                    Clipboard.SetText(s.Name ?? "");
-                }
-                else if (node.Tag is SensorType st)
-                {
-                    // 3. ★新增★ 类型分组 (如 "Temperature")：只复制纯文本名称，不带 Emoji
-                    Clipboard.SetText(st.ToString()); 
-                }
-                else
-                {
-                    // 4. 其他情况：复制显示文本 (兜底)
-                    Clipboard.SetText(node.Text ?? "");
-                }
+                    ISensor sensor when type == "Value" => sensor.Value?.ToString(),
+                    ISensor sensor when type == "ID" => sensor.Identifier.ToString(),
+                    ISensor sensor => sensor.Name,
+                    IHardware hw => SanitizeHardwareName(hw.Name),
+                    SensorType st => st.ToString(),
+                    _ => node.Text
+                };
             }
-            else if (node.Tag is ISensor s)
-            {
-                if (type == "Value") Clipboard.SetText(s.Value?.ToString() ?? "");
-                else if (type == "ID") Clipboard.SetText(s.Identifier.ToString());
-            }
+            if (string.IsNullOrEmpty(text)) return;
+            try { Clipboard.SetText(text); }
+            catch (System.Runtime.InteropServices.ExternalException ex) { MessageBox.Show(this, ex.Message, Text); }
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            _searchTimer.Dispose();
             _refreshTimer.Stop();
             _refreshTimer.Dispose();
             base.OnFormClosed(e);
@@ -321,29 +338,7 @@ namespace SlimMonitor.src.UI
         }
 
         // 强力清洗：只保留看着像“正常名字”的字符
-        private string SanitizeHardwareName(string input)
-        {
-            if (string.IsNullOrEmpty(input)) return "";
-
-            // 1. 过滤：只保留 字母、数字、标点符号、空格
-            // 内存名称里通常只有这些：A-Z a-z 0-9 - _ ( ) [ ] . 空格
-            char[] cleanChars = input.Where(c => 
-                char.IsLetterOrDigit(c) || 
-                c == ' ' || c == '-' || c == '_' || c == '.' || 
-                c == '(' || c == ')' || c == '[' || c == ']' ||
-                c == '#' || c == '/' || c == '+'  // 允许 #1, Ddr4/5 等符号
-            ).ToArray();
-
-            string result = new string(cleanChars).Trim();
-
-            // 2. 兜底：如果清洗完只剩下一堆怪字符或者太短，说明这次读取彻底废了
-            // 这种情况下，与其显示 "A??>}", 不如显示一个通用的 "Unknown Memory"
-            if (result.Length < 2) return "Generic Hardware"; 
-
-            // 3. 移除可能存在的连续空格
-            while (result.Contains("  ")) result = result.Replace("  ", " ");
-
-            return result;
-        }
+        private static string SanitizeHardwareName(string input) =>
+            new string(input.Where(c => !char.IsControl(c)).ToArray()).Trim();
     }
 }

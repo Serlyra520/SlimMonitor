@@ -6,12 +6,12 @@ namespace SlimMonitor
     /// <summary>
     /// 任务栏渲染器（仅负责绘制，不再负责布局）
     /// </summary>
-    public static class TaskbarRenderer
+    public sealed class TaskbarRenderer : IDisposable
     {
         //private static readonly Settings _settings = Settings.Load();
         
         // 字体缓存 - 直接初始化，避免每次渲染都创建字体
-        private static Font? _cachedFont = null;
+        private Font? _cachedFont = null;
 
         // 浅色主题
         private static readonly Color LABEL_LIGHT = Color.FromArgb(20, 20, 20);
@@ -26,10 +26,12 @@ namespace SlimMonitor
         private static readonly Color CRIT_DARK = Color.FromArgb(0xFF, 0x66, 0x66);
 
         // ★★★ [新增] 自定义颜色缓存 ★★★
-        private static bool _useCustom = false;
-        private static Color _cLabel, _cSafe, _cWarn, _cCrit;
+        private bool _useCustom = false;
+        private Color _cLabel, _cSafe, _cWarn, _cCrit;
 
-        internal static Font ReloadStyle(Settings cfg, float factor = 1, int rowHeight = int.MaxValue)
+        public void Dispose() { _cachedFont?.Dispose(); _cachedFont = null; }
+
+        internal Font ReloadStyle(Settings cfg, float factor = 1, int rowHeight = int.MaxValue)
         {
             var s = cfg.GetStyle();
             float size = s.Size;
@@ -62,7 +64,7 @@ namespace SlimMonitor
             return next;
         }
 
-        public static void Render(Graphics g, List<Column> cols, bool light, Theme? palette = null)
+        public void Render(Graphics g, List<Column> cols, bool light, Theme? palette = null)
         {
             // [防空策略] 万一还没人调用 ReloadStyle，就自己兜底初始化一次
             if (_cachedFont == null)
@@ -73,7 +75,7 @@ namespace SlimMonitor
             
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
             g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
-            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
 
             // 使用传入的 light 参数，避免每次都查询系统主题瓠
             //bool light = IsSystemLight();
@@ -95,7 +97,7 @@ namespace SlimMonitor
             }
         }
 
-        private static void DrawItem(Graphics g, MetricItem item, Rectangle rc, bool light, Theme? palette)
+        private void DrawItem(Graphics g, MetricItem item, Rectangle rc, bool light, Theme? palette)
         {
             // ★★★ 优化：直接使用缓存的 ShortLabel，避免每帧生成 Key 和查询字典 ★★★
             string label = item.ShortLabel;
@@ -144,16 +146,16 @@ namespace SlimMonitor
         // [新增] 辅助：根据状态快速获取颜色 (替代原来的 PickColor)
         private static Color GetStateColor(int state, bool light)
         {
-            if (state == 2) return light ? CRIT_LIGHT : CRIT_DARK;
-            if (state == 1) return light ? WARN_LIGHT : WARN_DARK;
+            if (state == MetricUtils.STATE_CRIT) return light ? CRIT_LIGHT : CRIT_DARK;
+            if (state == MetricUtils.STATE_WARN) return light ? WARN_LIGHT : WARN_DARK;
             return light ? SAFE_LIGHT : SAFE_DARK;
         }
 
         // [新增] 辅助：自定义模式
-        private static Color GetCustomStateColor(int state)
+        private Color GetCustomStateColor(int state)
         {
-            if (state == 2) return _cCrit;
-            if (state == 1) return _cWarn;
+            if (state == MetricUtils.STATE_CRIT) return _cCrit;
+            if (state == MetricUtils.STATE_WARN) return _cWarn;
             return _cSafe;
         }
     }

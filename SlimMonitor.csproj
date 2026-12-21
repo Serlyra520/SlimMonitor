@@ -18,15 +18,16 @@
     <Product>SlimMonitor</Product>
     <Copyright>© 2026 Serlyra. Based on LiteMonitor © 2025 Diorser / LiteMonitor Project.</Copyright>
     <RepositoryUrl>https://github.com/Serlyra520/SlimMonitor</RepositoryUrl>
-    <Version>0.1</Version><!-- 程序主版本（关于窗口） -->
-    <AssemblyVersion>0.1.0.0</AssemblyVersion>
-    <FileVersion>0.1.0.0</FileVersion><!-- 文件属性显示 -->
+    <Version>0.2</Version><!-- 程序主版本（关于窗口） -->
+    <AssemblyVersion>0.2.0.0</AssemblyVersion>
+    <FileVersion>0.2.0.0</FileVersion><!-- 文件属性显示 -->
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
     <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.2.8" />
     <PackageReference Include="System.Text.Json" Version="9.0.10" />
+    <PackageReference Include="System.IO.Hashing" Version="8.0.0" />
   </ItemGroup>
 
   <ItemGroup>

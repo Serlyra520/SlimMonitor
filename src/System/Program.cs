@@ -1,140 +1,51 @@
-using System;
-using System.IO;
-using System.Threading; // 必须引用：用于 Mutex
-using System.Windows.Forms;
+using System.Diagnostics;
+using System.IO.Hashing;
+using System.Text;
 using SlimMonitor.src.Core;
-using SlimMonitor.src.SystemServices;
 
-namespace SlimMonitor
+namespace SlimMonitor;
+
+internal static class Program
 {
-    internal static class Program
+    internal static bool RestartRequested { get; set; }
+
+    internal static string MutexName(string directory)
     {
-        // 保持 Mutex 引用，防止被 GC 回收
-        private static Mutex? _mutex = null;
+        string path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory)).ToUpperInvariant();
+        return $@"Global\SlimMonitor_{XxHash3.HashToUInt64(Encoding.UTF8.GetBytes(path)):X16}";
+    }
 
-        [STAThread]
-        static void Main()
+    [STAThread]
+    static void Main()
+    {
+        using var mutex = new Mutex(false, MutexName(AppContext.BaseDirectory));
+        try { if (!mutex.WaitOne(0)) return; }
+        catch (AbandonedMutexException) { /* WaitOne 已取得所有权。 */ }
+
+        try
         {
-            // =================================================================
-            // ★★★ 1. 单实例互斥锁 (基于文件路径的版本) - 修正版 ★★★
-            // =================================================================
-            bool createNew;
-            string mutexName;
-
-            try
-            {
-                // [修正] 使用 Process 获取真实路径，解决单文件发布路径为空的问题
-                string exePath = System.Diagnostics.Process.GetCurrentProcess().MainModule?.FileName;
-
-                if (string.IsNullOrEmpty(exePath))
-                {
-                    mutexName = "Global\\SlimMonitor_SingleInstance_Mutex_UniqueKey";
-                }
-                else
-                {
-                    string appFolderPath = Path.GetDirectoryName(exePath);
-
-                    string sanitizedPath = appFolderPath?.ToLower()
-                                                        .Replace('\\', '_')
-                                                        .Replace(':', '_')
-                                                        .Replace('/', '_')
-                                                        .Replace(' ', '_');
-
-                    // [建议] 增加哈希或长度截断，防止路径过长导致 Mutex 名称超过系统限制 (260字符) 从而抛出异常进入 catch
-                    // 这里简单处理：如果生成的名称太长，就取路径的 HashCode 混淆一下
-                    string baseName = $"Global\\SlimMonitor_SingleInstance_{sanitizedPath}_Mutex";
-                    if (baseName.Length > 250) 
-                    {
-                         // 如果路径太长，使用路径的哈希值来保证唯一性且不超长
-                         baseName = $"Global\\SlimMonitor_SingleInstance_{sanitizedPath.GetHashCode()}_Mutex";
-                    }
-                    
-                    mutexName = baseName;
-                }
-
-                _mutex = new Mutex(true, mutexName, out createNew);
-            }
-            catch (Exception ex)
-            {
-                // 记录一下异常（可选），方便调试为什么会创建失败
-                // LogCrash(ex, "Mutex_Creation_Failed"); 
-                
-                // 回退策略
-                mutexName = "Global\\SlimMonitor_SingleInstance_Mutex_UniqueKey";
-                _mutex = new Mutex(true, mutexName, out createNew);
-            }
-
-            if (!createNew)
-            {
-                return; 
-            }
-
-            // =================================================================
-            // ★★★ 2. 注册全局异常捕获事件 (保留你的原始逻辑) ★★★
-            // =================================================================
-            // 捕获 UI 线程的异常
+            ApplicationConfiguration.Initialize();
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
-            Application.ThreadException += Application_ThreadException;
-            
-            // 捕获非 UI 线程（后台线程）的异常
-            AppDomain.CurrentDomain.UnhandledException += CurrentDomain_UnhandledException;
-
-            // =================================================================
-            // ★★★ 3. 启动应用 ★★★
-            // =================================================================
-            try
+            Application.ThreadException += (_, e) => DiagnosticsLog.Write("UI", e.Exception);
+            AppDomain.CurrentDomain.UnhandledException += (_, e) =>
             {
-                // ★★★ 3. 启动应用 ★★★
-                ApplicationConfiguration.Initialize();
-                Application.Run(new MainForm());
-            }
-            finally
+                if (e.ExceptionObject is Exception error) DiagnosticsLog.Write("Background", error);
+            };
+            TaskScheduler.UnobservedTaskException += (_, e) =>
             {
-                // 显式释放锁
-                if (_mutex != null)
-                {
-                    _mutex.ReleaseMutex();
-                }
-            }
+                DiagnosticsLog.Write("Task", e.Exception);
+                e.SetObserved();
+            };
+            using var main = new MainForm();
+            using var context = new ApplicationContext();
+            main.FormClosed += (_, _) => context.ExitThread();
+            if (Settings.Load().HideMainForm) main.StartHidden();
+            else main.Show();
+            Application.Run(context);
         }
+        finally { mutex.ReleaseMutex(); }
 
-        // --- 异常处理委托 ---
-        static void Application_ThreadException(object sender, ThreadExceptionEventArgs e)
-        {
-            LogCrash(e.Exception, "UI_Thread");
-        }
-
-        static void CurrentDomain_UnhandledException(object sender, UnhandledExceptionEventArgs e)
-        {
-            LogCrash(e.ExceptionObject as Exception, "Background_Thread");
-        }
-
-        // --- 写入 crash.log 的核心方法 ---
-        static void LogCrash(Exception? ex, string source)
-        {
-            if (ex == null) return;
-
-            try
-            {
-                string logPath = Path.Combine(AppPaths.Data, "SlimMonitor_Error.log");
-                
-                string errorMsg = "==================================================\n" +
-                                  $"[Time]: {DateTime.Now}\n" +
-                                  $"[Source]: {source}\n" +
-                                  $"[Message]: {ex.Message}\n" +
-                                  $"[Stack]:\n{ex.StackTrace}\n" +
-                                  "==================================================\n\n";
-
-                File.AppendAllText(logPath, errorMsg);
-
-                // 只有真的崩了才弹窗提示用户
-                MessageBox.Show($"程序遇到致命错误！\n错误日志已保存至：{logPath}\n\n原因：{ex.Message}", 
-                                "SlimMonitor Crash", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-            catch 
-            {
-                // 如果日志都写不进去，通常是磁盘满了或权限极度受限，只能忽略
-            }
-        }
+        if (RestartRequested && Environment.ProcessPath is string exe)
+            Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = AppContext.BaseDirectory });
     }
 }

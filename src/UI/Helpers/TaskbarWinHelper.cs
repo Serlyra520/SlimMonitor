@@ -95,12 +95,9 @@ namespace SlimMonitor.src.UI.Helpers
         private readonly ITaskbarStrategy _strategy;
 
         // ★★★ 性能优化缓存 ★★★
-        private Rectangle _lastWindowRect = Rectangle.Empty;
-        private Rectangle _cachedResult = Rectangle.Empty;
-        private bool _isCacheValid = false;
 
         // [Optimization] 静态缓存系统版本检测结果
-        private static readonly bool _isWin11 = Environment.OSVersion.Version.Major == 10 && Environment.OSVersion.Version.Build >= 22000;
+        private static readonly bool _isWin11 = Environment.OSVersion.Version.Major >= 10 && Environment.OSVersion.Version.Build >= 22000;
 
         public bool UsesInternalLayout => _strategy.HasInternalLayout;
         
@@ -186,12 +183,13 @@ namespace SlimMonitor.src.UI.Helpers
         // =================================================================
         public (IntPtr hTaskbar, IntPtr hTray) FindHandles(string targetDevice)
         {
-            Screen target = Screen.PrimaryScreen;
+            Screen? target = Screen.PrimaryScreen;
             if (!string.IsNullOrEmpty(targetDevice))
             {
-                target = Screen.AllScreens.FirstOrDefault(s => s.DeviceName == targetDevice) ?? Screen.PrimaryScreen;
+                target = Screen.AllScreens.FirstOrDefault(s => s.DeviceName == targetDevice);
             }
 
+            if (target == null) return (IntPtr.Zero, IntPtr.Zero);
             if (target.Primary)
             {
                 IntPtr hTaskbar = FindWindow("Shell_TrayWnd", null);
@@ -212,10 +210,10 @@ namespace SlimMonitor.src.UI.Helpers
             {
                 GetWindowRect(hWnd, out RECT rect);
                 Rectangle r = Rectangle.FromLTRB(rect.left, rect.top, rect.right, rect.bottom);
-                if (screen.Bounds.Contains(r.Location) || screen.Bounds.IntersectsWith(r))
+                if (screen.Bounds.Contains(new Point(r.Left + r.Width / 2, r.Top + r.Height / 2)))
                     return hWnd;
             }
-            return FindWindow("Shell_TrayWnd", null);
+            return IntPtr.Zero;
         }
 
         public Rectangle GetTaskbarRect(IntPtr hTaskbar, string targetDevice)
@@ -227,66 +225,25 @@ namespace SlimMonitor.src.UI.Helpers
             var rectPhys = Rectangle.FromLTRB(r.left, r.top, r.right, r.bottom);
 
             // 缓存检查
-            if (_isCacheValid && rectPhys == _lastWindowRect) return _cachedResult;
+            var screen = Screen.AllScreens.FirstOrDefault(s => s.DeviceName == targetDevice) ?? Screen.FromHandle(hTaskbar);
+            return ResolveBounds(rectPhys, screen.Bounds, screen.WorkingArea);
+        }
 
-            Rectangle finalRect = rectPhys;
-
-            // =========================================================================
-            // [SIMPLIFIED FIX] 极简稳定方案：基于 WorkingArea 和 强制高度修正 (DPI适配版)
-            // =========================================================================
-            try
+        internal static Rectangle ResolveBounds(Rectangle bar, Rectangle bounds, Rectangle work)
+        {
+            if (bar.Height > bar.Width)
             {
-                Screen screen = null;
-                if (!string.IsNullOrEmpty(targetDevice)) 
-                    screen = Screen.AllScreens.FirstOrDefault(s => s.DeviceName == targetDevice);
-                if (screen == null) 
-                    screen = Screen.FromHandle(hTaskbar);
-
-                if (screen != null)
-                {
-                    Rectangle workArea = screen.WorkingArea;
-                    Rectangle screenBounds = screen.Bounds;
-                    int reservedBottom = screenBounds.Bottom - workArea.Bottom;
-
-                    // 场景 A: 锚定模式
-                    if (reservedBottom > 2) 
-                    {
-                        finalRect = new Rectangle(rectPhys.Left, workArea.Bottom, rectPhys.Width, reservedBottom);
-                    }
-                    // 场景 B: 悬浮模式
-                    else
-                    {
-                        if (_isWin11)
-                        {
-                            // [Fix] 增加对垂直任务栏的判断，防止误判
-                            // StartAllBack 等软件可能启用垂直任务栏，此时不应应用底部水平任务栏的高度修正
-                            bool isVertical = rectPhys.Height > rectPhys.Width;
-
-                            if (!isVertical)
-                            {
-                                int dpi = GetTaskbarDpi();
-                                int standardHeight = (int)Math.Round(48.0 * dpi / 96.0);
-
-                                if (rectPhys.Height > (standardHeight * 0.8))
-                                {
-                                    finalRect = new Rectangle(
-                                        rectPhys.Left, 
-                                        rectPhys.Bottom - standardHeight, 
-                                        rectPhys.Width, 
-                                        standardHeight);
-                                }
-                            }
-                        }
-                    }
-                }
+                bool left = bar.Left - bounds.Left < bounds.Right - bar.Right;
+                int width = left ? work.Left - bounds.Left : bounds.Right - work.Right;
+                if (width > 2) return new Rectangle(left ? bounds.Left : work.Right, bar.Top, width, bar.Height);
             }
-            catch { }
-
-            _lastWindowRect = rectPhys;
-            _cachedResult = finalRect;
-            _isCacheValid = true;
-
-            return _cachedResult;
+            else
+            {
+                bool top = bar.Top - bounds.Top < bounds.Bottom - bar.Bottom;
+                int height = top ? work.Top - bounds.Top : bounds.Bottom - work.Bottom;
+                if (height > 2) return new Rectangle(bar.Left, top ? bounds.Top : work.Bottom, bar.Width, height);
+            }
+            return bar;
         }
 
         public bool GetWindowRectWrapper(IntPtr hWnd, out Rectangle rect)
@@ -304,37 +261,37 @@ namespace SlimMonitor.src.UI.Helpers
         private static (bool Centered, int WidgetWidth) _options;
 
         // 由任务栏窗口的 UI 线程读取，位置跟踪与 Explorer 设置检查分开。
-        internal static (bool Centered, int WidgetWidth) GetOptions()
+        private static readonly Lazy<bool> WidgetPackage = new(() =>
+        {
+            string packages = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages");
+            return Directory.Exists(packages) && Directory.EnumerateDirectories(packages, "MicrosoftWindows.Client.WebExperience*").Any();
+        });
+
+        internal static (bool Centered, int WidgetWidth) GetOptions(int dpi)
         {
             long now = Environment.TickCount64;
-            if (!_isWin11 || now < _nextOptionsCheck) return _options;
+            if (!_isWin11 || now < _nextOptionsCheck) return (_options.Centered, _options.WidgetWidth * dpi / 96);
             _nextOptionsCheck = now + 5000;
             try
             {
                 using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced");
                 bool centered = key?.GetValue("TaskbarAl") is not 0;
                 int width = 0;
-                if (key?.GetValue("TaskbarDa") is int enabled && enabled != 0)
-                {
-                    string packages = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages");
-                    if (Directory.EnumerateDirectories(packages, "MicrosoftWindows.Client.WebExperience*").Any())
-                        width = 150 * GetTaskbarDpi() / 96;
-                }
+                if (key?.GetValue("TaskbarDa") is not 0 && WidgetPackage.Value) width = 150;
                 _options = (centered, width);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
             {
                 System.Diagnostics.Debug.WriteLine(ex.Message);
             }
-            return _options;
+            return (_options.Centered, _options.WidgetWidth * dpi / 96);
         }
 
-        public static int GetTaskbarDpi()
+        public static int GetTaskbarDpi(IntPtr taskbar)
         {
-            IntPtr taskbar = FindWindow("Shell_TrayWnd", null);
             if (taskbar != IntPtr.Zero)
             {
-                try { return (int)GetDpiForWindow(taskbar); } catch { }
+                try { return GetDpiForWindow(taskbar) is uint dpi && dpi > 0 ? (int)dpi : 96; } catch { }
             }
             return 96;
         }

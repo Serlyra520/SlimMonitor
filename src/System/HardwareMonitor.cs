@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
-using System.Runtime.InteropServices; // ★★★ 新增：引用用于内存修剪的库
-using System.Reflection; // ★★★ 新增：用于反射关闭历史记录
+
+
 using LibreHardwareMonitor.Hardware;
 using SlimMonitor.src.Core;
 using System.Linq;
@@ -31,7 +31,9 @@ namespace SlimMonitor.src.SystemServices
         {
             internal readonly ExtraMetric[] Counters;
             internal readonly ExtraMetric[] Frames;
-            internal readonly bool Fps, BasicGpu;
+            internal readonly bool Fps;
+            internal readonly NvidiaMetrics.Requests Gpu;
+            internal readonly HashSet<string> Keys = new(StringComparer.OrdinalIgnoreCase);
             internal readonly Dictionary<string, Dictionary<(string, string), string>> Sensors;
 
             internal Sources(Settings settings)
@@ -43,7 +45,14 @@ namespace SlimMonitor.src.SystemServices
                         .ToDictionary(m => (m.Source!.Target, m.Source.Sensor), m => m.Key));
                 var others = enabled.Select(m => m.Source!).Where(m => !m.IsSensor);
                 Frames = others.Where(m => m.Kind is "Low1" or "Low01" or "FrameTime").ToArray();
-                BasicGpu = NvidiaMetrics.Supports(settings);
+                Gpu = new NvidiaMetrics.Requests(settings);
+                foreach (var item in settings.MonitorItems)
+                {
+                    if (item.Source != null || !settings.OnPanel(item) && !(settings.ShowTaskbar && item.VisibleInTaskbar)) continue;
+                    Keys.Add(item.Key);
+                    int separator = item.Key.IndexOf('.');
+                    if (separator > 0) Keys.Add(item.Key[..separator]);
+                }
                 Fps = Frames.Length != 0 || settings.IsAnyEnabled("FPS");
                 Counters = others.Where(m => m.Kind is not ("Low1" or "Low01" or "FrameTime")).ToArray();
             }
@@ -77,7 +86,10 @@ namespace SlimMonitor.src.SystemServices
         private readonly Dictionary<string, float> _lastValidMap = new();
         
         // 状态标记 (防止并发重载)
-        private volatile bool _isReloading = false;
+        private int _reloadPending;
+        private readonly CancellationTokenSource _lifetime = new();
+        private readonly object _sampleGate = new();
+        private long _reloadAfter;
         private volatile bool _isOpening = true;
         private bool _gpuMapRepairAttempted = false;
         private volatile bool _cpuTemperatureAvailable = true;
@@ -160,7 +172,12 @@ namespace SlimMonitor.src.SystemServices
 
         #region Public Methods
 
-        public float? Get(string key)
+        public double? Get(string key)
+        {
+            lock (_sampleGate) return Read(key);
+        }
+
+        private double? Read(string key)
         {
             if (_disposed) return null;
             if (key.StartsWith("EXT.", StringComparison.Ordinal))
@@ -168,13 +185,24 @@ namespace SlimMonitor.src.SystemServices
                 if (_sensors.TryGetValue(key, out float raw)) return raw;
                 return _extended.Get(key);
             }
+            if (key == "DATA.DayUp") return TrafficLogger.GetTodayStats().up;
+            if (key == "DATA.DayDown") return TrafficLogger.GetTodayStats().down;
             if (_isOpening) return _valueProvider.GetStartupValue(key);
             var reading = _valueProvider.GetValue(key);
             if (key == "CPU.Temp") _cpuTemperatureAvailable = reading is > 0;
             return reading;
         }
 
-        public string GetNetworkIP() => _networkManager.GetCurrentIP();
+        public string GetNetworkIP()
+        {
+            System.Net.NetworkInformation.NetworkInterface? adapter;
+            lock (_lock)
+            {
+                if (_disposed) return "";
+                adapter = _networkManager.CurrentAdapter(_cfg.PreferredNetwork);
+            }
+            return NetworkManager.Address(adapter);
+        }
 
         // ★★★ [新增] 动态刷新硬件配置 (热切换) ★★★
         public void RefreshHardwareConfig()
@@ -184,22 +212,29 @@ namespace SlimMonitor.src.SystemServices
             if (_computer.IsControllerEnabled != ShouldEnableController() ||
                 _computer.IsPsuEnabled != _cfg.ScanPowerDevices ||
                 _computer.IsPowerMonitorEnabled != _cfg.ScanPowerDevices)
-                Task.Run(ReloadComputerSafe);
+                RequestReload(150);
         }
 
         public void UpdateAll()
         {
+            lock (_sampleGate) UpdateCore();
+        }
+
+        private void UpdateCore()
+        {
             if (_disposed) return;
+            if (_reloadAfter != 0 && Environment.TickCount64 >= _reloadAfter) RequestReload(0);
             FreshReadings.Clear();
             _perfCounterManager.Update(_cfg);
             var sources = _sources;
             _fpsCounter.Update(sources.Fps, sources.Frames.Length != 0);
             _extended.Refresh(sources.Counters);
             if (_isOpening) return;
-            var readings = sources.Sensors.Count == 0 && sources.Frames.Length == 0 ? null : new Dictionary<string, float>();
+            var readings = _sensors;
+            readings.Clear();
             if (sources.Frames.Length > 0 && _fpsCounter.CurrentFrames() is { } frames)
                 foreach (var metric in sources.Frames)
-                    if (frames.Read(metric.Kind) is float stat) readings![metric.Key] = stat;
+                    if (frames.Read(metric.Kind) is float stat) readings[metric.Key] = stat;
 
             // [Fix #290] 标记是否需要触发重载（因硬件变更或故障）
             bool needsReload = false;
@@ -210,7 +245,7 @@ namespace SlimMonitor.src.SystemServices
                 double timeDelta = UpdateTiming();
 
                 // 2. 计算更新需求
-                var requirements = CheckUpdateRequirements();
+                var requirements = CheckUpdateRequirements(sources.Keys);
 
                 _valueProvider.OnUpdateTickStarted();
 
@@ -235,8 +270,10 @@ namespace SlimMonitor.src.SystemServices
                         {
                             try
                             {
-                                UpdateWithSubHardware(hw);
-                                ReadSensors(hw, wanted, readings!);
+                                if (hw.HardwareType == HardwareType.Storage)
+                                    _diskManager.ProcessUpdate(hw, _cfg, isSlowScanTick, needDiskBgScan, selectedSensor: true);
+                                else UpdateWithSubHardware(hw);
+                                ReadSensors(hw, wanted, readings);
                                 if (hw.HardwareType == HardwareType.Network && requirements.NeedNet)
                                     _networkManager.ProcessUpdate(hw, _cfg, timeDelta, isSlowScanTick, alreadyUpdated: true);
                                 if (HardwareScanner.IsGpuHardware(hw) && ShouldRepairGpuSensorMap()) repairGpuMapAfterLoop = true;
@@ -246,7 +283,7 @@ namespace SlimMonitor.src.SystemServices
                         }
                         if (hw.HardwareType == HardwareType.Cpu)
                         {
-                            if (requirements.NeedCpu || ShouldProbeTemperature(_cfg.IsAnyEnabled("CPU.Temp"),
+                            if (requirements.NeedCpu || ShouldProbeTemperature(sources.Keys.Contains("CPU.Temp"),
                                     _cfg.AlertTempEnabled, _cpuTemperatureAvailable, isSlowScanTick))
                                 hw.Update();
                             continue;
@@ -256,8 +293,8 @@ namespace SlimMonitor.src.SystemServices
                         if (HardwareScanner.IsGpuHardware(hw) && (requirements.NeedGpu || checkAlerts))
                         { 
                             if (!ShouldUpdateGpuHardware(hw)) continue;
-                            if (hw.HardwareType == HardwareType.GpuNvidia && sources.BasicGpu &&
-                                _valueProvider.TryReadNvidia()) continue;
+                            if (hw.HardwareType == HardwareType.GpuNvidia && hw == _sensorMap.CachedGpu &&
+                                _valueProvider.TryReadNvidia(sources.Gpu)) continue;
 
                             try
                             {
@@ -305,32 +342,26 @@ namespace SlimMonitor.src.SystemServices
                 }
                 
                 
-                if (readings != null) _sensors = readings;
-                else if (_sensors.Count > 0) _sensors = new();
             }
-            catch { }
+            catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); }
+            if (needsReload) RequestReload(2000);
+        }
 
-            // [Fix #290] 硬件故障自动恢复
-            // 如果检测到 GPU 丢失或驱动崩溃，触发安全重载以刷新硬件列表
-            if (needsReload && !_isReloading)
+        private void RequestReload(int delay)
+        {
+            if (_disposed || Interlocked.Exchange(ref _reloadPending, 1) != 0) return;
+            var token = _lifetime.Token;
+            _ = Task.Run(async () =>
             {
-                _isReloading = true;
-                System.Diagnostics.Debug.WriteLine("[HardwareMonitor] Hardware change detected, triggering reload...");
-                
-                // 异步延迟重载，给硬件切换留出缓冲时间
-                Task.Run(async () => 
+                try
                 {
-                    try
-                    {
-                        await Task.Delay(2000); // 等待 2秒让系统硬件列表稳定
-                        ReloadComputerSafe();
-                    }
-                    finally
-                    {
-                        _isReloading = false;
-                    }
-                });
-            }
+                    await Task.Delay(delay, token);
+                    token.ThrowIfCancellationRequested();
+                    ReloadComputerSafe();
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+                finally { Interlocked.Exchange(ref _reloadPending, 0); }
+            });
         }
 
         internal static void ReadSelected(IHardware root, IEnumerable<ExtraMetric> selected, Dictionary<string, float> readings)
@@ -347,29 +378,24 @@ namespace SlimMonitor.src.SystemServices
 
         public void Dispose()
         {
-            _disposed = true;
-            _extended.Dispose();
-            // ★★★ 核心修复：加锁！防止与正在运行的 UpdateAll() 冲突 ★★★
-            lock (_lock)
+            lock (_sampleGate)
             {
-                try 
+                if (_disposed) return;
+                _disposed = true;
+                _lifetime.Cancel();
+                lock (_lock)
                 {
-                    // 将 Close 操作放入锁内，确保此时 UpdateAll 不在运行
-                    _computer.Close(); 
+                    _valueProvider.Dispose();
+                    _perfCounterManager.Dispose();
+                    _networkManager.Dispose();
+                    _diskManager.ClearCache();
+                    try { _computer.Close(); }
+                    catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); }
                 }
-                catch (Exception ex)
-                {
-                    // 吞掉关闭时的异常，防止弹窗报错困扰用户
-                    System.Diagnostics.Debug.WriteLine($"Dispose Error: {ex.Message}");
-                }
+                _extended.Dispose();
+                _fpsCounter.Dispose();
+                if (Instance == this) Instance = null;
             }
-
-            _valueProvider.Dispose();
-            _perfCounterManager.Dispose();
-            _fpsCounter.Dispose();
-            _networkManager.Dispose();
-            _diskManager.ClearCache();
-            if (Instance == this) Instance = null;
         }
         #endregion
 
@@ -389,6 +415,7 @@ namespace SlimMonitor.src.SystemServices
                         _computer.Open();
                         WarmUpMotherboardSensors();
                         WarmUpBatterySensors();
+                        DisableSensorHistory();
 
                         // 预热已启用的 GPU 传感器。
                         _sensorMap.Rebuild(_computer, _cfg);
@@ -397,23 +424,11 @@ namespace SlimMonitor.src.SystemServices
                         _valueProvider.PreCacheAllSensors(_sensorMap);
                     }
 
-                    _isOpening = false;
-
-                    // 首轮缓存就绪后再做历史记录禁用和内存整理，避免延后第一屏数据。
-                    _ = Task.Run(async () =>
-                    {
-                        await Task.Delay(3000);
-
-                        lock (_lock)
-                        {
-                            if (!_disposed) DisableSensorHistory();
-                        }
-
-                    });
                 }
                 catch (Exception ex)
                 {
-                    System.Diagnostics.Debug.WriteLine($"Init Error: {ex.Message}");
+                    System.Diagnostics.Debug.WriteLine(ex);
+                    _reloadAfter = Environment.TickCount64 + 10000;
                 }
                 finally
                 {
@@ -469,7 +484,7 @@ namespace SlimMonitor.src.SystemServices
             if (now >= _nextTrafficSave)
             {
                 _nextTrafficSave = now + 60000;
-                TrafficLogger.Save();
+                TrafficLogger.SaveInBackground();
             }
             return seconds > 5 ? 0 : seconds;
         }
@@ -477,20 +492,20 @@ namespace SlimMonitor.src.SystemServices
         internal static bool ShouldProbeTemperature(bool visible, bool alert, bool available, bool slowScan)
             => (visible && available) || (slowScan && (visible || alert));
 
-        private (bool NeedCpu, bool NeedGpu, bool NeedMem, bool NeedNet, bool NeedDisk, bool NeedBat, bool NeedMobo) CheckUpdateRequirements()
+        private (bool NeedCpu, bool NeedGpu, bool NeedMem, bool NeedNet, bool NeedDisk, bool NeedBat, bool NeedMobo) CheckUpdateRequirements(HashSet<string> keys)
         {
             bool useCounter = _cfg.UseWinPerCounters && _perfCounterManager.IsInitialized;
-            bool needDisk = _cfg.IsAnyEnabled("DISK.Temp") ||
-                (_cfg.IsAnyEnabled("DISK") && (!useCounter || !_perfCounterManager.DiskReady || !string.IsNullOrEmpty(_cfg.PreferredDisk)));
-            bool needMobo = _cfg.IsAnyEnabled("MOBO") || ShouldEnableController();
+            bool needDisk = keys.Contains("DISK.Temp") ||
+                (keys.Contains("DISK") && (!useCounter || !_perfCounterManager.DiskReady || !string.IsNullOrEmpty(_cfg.PreferredDisk)));
+            bool needMobo = keys.Contains("MOBO") || ShouldEnableController();
 
             // 负载和频率优先使用同帧 PDH 结果。无温度读数时由慢速扫描探测恢复。
-            bool needCpu = _cfg.IsAnyEnabled("CPU.Voltage") || _cfg.IsAnyEnabled("CPU.Power") ||
-                (_cfg.IsAnyEnabled("CPU.Load") && (!useCounter || !_perfCounterManager.GetCpuLoad().HasValue)) ||
-                (_cfg.IsAnyEnabled("CPU.Clock") && (!useCounter || !_perfCounterManager.GetCpuFreq().HasValue));
-            return (needCpu, _cfg.IsAnyEnabled("GPU"),
-                (!useCounter || !_perfCounterManager.MemoryReady) && _cfg.IsAnyEnabled("MEM"), _cfg.IsAnyEnabled("NET") || _cfg.IsAnyEnabled("DATA"),
-                needDisk, _cfg.IsAnyEnabled("BAT"), needMobo);
+            bool needCpu = keys.Contains("CPU.Voltage") || keys.Contains("CPU.Power") ||
+                (keys.Contains("CPU.Load") && (!useCounter || !_perfCounterManager.GetCpuLoad().HasValue)) ||
+                (keys.Contains("CPU.Clock") && (!useCounter || !_perfCounterManager.GetCpuFreq().HasValue));
+            return (needCpu, keys.Contains("GPU"),
+                (!_cfg.UseWinPerCounters || !_perfCounterManager.MemoryReady) && keys.Contains("MEM"), keys.Contains("NET") || keys.Contains("DATA"),
+                needDisk, keys.Contains("BAT"), needMobo);
         }
 
         private void ReloadComputerSafe()
@@ -510,10 +525,11 @@ namespace SlimMonitor.src.SystemServices
                     _valueProvider.ClearCache();
                     
                     // 清理扫描器缓存
-                    HardwareScanner.ClearCache();
+
 
                     // 2. 清理字符串池
-                    UIUtils.ClearStringPool();
+                    Settings.DetectedGpuVramTotalGB = 0;
+                    _lastValidMap.Clear();
 
                     // 3. 关闭旧硬件服务
                     _computer.Close();
@@ -530,10 +546,14 @@ namespace SlimMonitor.src.SystemServices
                     // 建图包含显卡更新，必须与正常采集、硬件关闭保持在同一把锁内。
                     _sensorMap.Rebuild(_computer, _cfg);
                     _valueProvider.PreCacheAllSensors(_sensorMap);
+                    _reloadAfter = 0;
                 }
-
             }
-            catch { }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine(ex);
+                _reloadAfter = Environment.TickCount64 + 10000;
+            }
         }
 
         // =========================================================
@@ -633,13 +653,16 @@ namespace SlimMonitor.src.SystemServices
                 foreach (var sub in hardware.SubHardware) sub.Accept(this);
                 foreach (var sensor in hardware.Sensors) VisitSensor(sensor);
             }
+            private readonly Dictionary<Type, System.Reflection.PropertyInfo?> _windows = new();
             public void VisitSensor(ISensor sensor)
             {
                 // ★ 关键：通过反射设置 ValuesTimeWindow = TimeSpan.Zero
                 // 因为 ISensor 接口通常不暴露这个属性，它属于具体的 Sensor 类
                 try
                 {
-                    var prop = sensor.GetType().GetProperty("ValuesTimeWindow");
+                    var type = sensor.GetType();
+                    if (!_windows.TryGetValue(type, out var prop))
+                        _windows[type] = prop = type.GetProperty("ValuesTimeWindow");
                     if (prop != null && prop.CanWrite) prop.SetValue(sensor, TimeSpan.Zero);
                 }
                 catch { }

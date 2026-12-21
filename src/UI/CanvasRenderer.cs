@@ -22,23 +22,13 @@ internal static class CanvasRenderer
         {
             if (!metrics.TryGetValue(item.Key, out var metric)) continue;
             var r = Pixels(item.Bounds, scale);
-            var value = metric.Value.HasValue || metric.TextValue != null ? metric.GetFormattedText(false) : "—";
-            if (!string.IsNullOrEmpty(item.Unit) && metric.Value.HasValue)
-            {
-                if (metric.BoundConfig?.Source is { } source) value = source.Format(metric.Value.Value, item.Unit);
-                else
-                {
-                    string number = MetricUtils.GetValueStr(item.Key, metric.DisplayValue, false, item.Unit);
-                    string unit = MetricUtils.GetUnitStr(item.Key, metric.DisplayValue, MetricUtils.UnitContext.Panel);
-                    value = number + MetricUtils.GetDisplayUnit(item.Key, unit, item.Unit);
-                }
-            }
+            string value = metric.GetFormattedText(false, string.IsNullOrEmpty(item.Unit) ? null : item.Unit, requireValue: true);
             var color = automatic || string.IsNullOrEmpty(item.Color) ? metric.GetTextColor(theme) : ThemeManager.ParseColor(item.Color);
             var label = string.IsNullOrEmpty(item.Label) ? metric.Label : item.Label;
             var font = UIUtils.GetFont(theme.Font.ValueFamily, item.Size * fontScale, theme.Font.Bold);
             if (item.Style == CanvasStyle.Stack)
             {
-                UIUtils.FillRoundRect(g, r, Math.Min(r.Height / 2, (int)(scale * theme.Layout.GroupRadius / theme.Layout.LayoutScale)),
+                UIUtils.FillRoundRect(g, r, Math.Min(r.Height / 2, (int)(scale * theme.Layout.GroupRadius / Math.Max(.01f, theme.Layout.LayoutScale))),
                     ThemeManager.ParseColor(theme.Color.GroupBackground));
                 r.Inflate(-gap, -gap);
                 int top = Math.Min(labelFont.Height + gap, r.Height / 2);

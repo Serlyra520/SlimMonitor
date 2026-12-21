@@ -115,7 +115,7 @@ namespace SlimMonitor.src.SystemServices
                 
                 // Zen 5 频率修正逻辑
                 float correctionFactor = 1.0f;
-                if (_sensorMap.CpuBusSpeedSensor != null && _sensorMap.CpuBusSpeedSensor.Value.HasValue)
+                if (_sensorMap.CpuBusSpeedSensor is { Value: not null } busSensor && HardwareRules.Has(busSensor.Hardware.Name, "AMD Ryzen"))
                 {
                     float bus = _sensorMap.CpuBusSpeedSensor.Value.Value;
                     if (bus > 1.0f && bus < 20.0f) 
@@ -141,37 +141,14 @@ namespace SlimMonitor.src.SystemServices
                 if (sensorCache.TryGetValue("CPU.Power", out var s) && s.Value.HasValue) 
                 { 
                     // 熔断保护：过滤异常高功耗
-                    if (s.Value.Value > 600.0f) return null;
+                    if (s.Value.Value > HardwareCalibration.Ceiling(key)) return null;
                     return s.Value.Value; 
                 }
                 return null;
             }
 
-            if (key.StartsWith("GPU"))
-            {
-                var gpu = _sensorMap.CachedGpu;
-                if (gpu == null) return null;
-                if (key == "GPU.Clock")
-                {
-                    var s = gpu.Sensors.FirstOrDefault(x => x.SensorType == SensorType.Clock && (SensorMap.Has(x.Name, "graphics") || SensorMap.Has(x.Name, "core") || SensorMap.Has(x.Name, "shader")));
-                    if (s != null && s.Value.HasValue) 
-                    { 
-                        float val = s.Value.Value; 
-                        if (val > 6000.0f) return null; 
-                        return val; 
-                    }
-                }
-                else if (key == "GPU.Power")
-                {
-                    var s = gpu.Sensors.FirstOrDefault(x => x.SensorType == SensorType.Power && (SensorMap.Has(x.Name, "package") || SensorMap.Has(x.Name, "ppt") || SensorMap.Has(x.Name, "board") || SensorMap.Has(x.Name, "core") || SensorMap.Has(x.Name, "gpu")));
-                    if (s != null && s.Value.HasValue) 
-                    { 
-                        float val = s.Value.Value; 
-                        if (val > 1200.0f) return null; 
-                        return val; 
-                    }
-                }
-            }
+            if (key is "GPU.Clock" or "GPU.Power" && sensorCache.TryGetValue(key, out var gpu))
+                return gpu.Value is float v && v >= 0 && v <= HardwareCalibration.Ceiling(key) ? v : null;
             return null;
         }
     }

@@ -8,47 +8,57 @@ namespace SlimMonitor.src.SystemServices;
 internal sealed class NvidiaMetrics : IDisposable
 {
     private nint _device;
-    private bool _initialized, _unavailable;
+    private bool _initialized;
+    private long _retry;
 
-    internal static bool Supports(Settings settings) =>
-        !settings.IsAnyEnabled("GPU.Clock") && !settings.IsAnyEnabled("GPU.Fan");
-
-    internal bool TryRead(IComputer computer, Dictionary<string, float> cache)
+    internal readonly record struct Requests(bool Power, bool Clock, bool Fan)
     {
-        if (_unavailable) return false;
+        public Requests(Settings cfg) : this(cfg.IsAnyEnabled("GPU.Power"), cfg.IsAnyEnabled("GPU.Clock"), cfg.IsAnyEnabled("GPU.Fan")) { }
+    }
+
+    internal bool TryRead(IComputer computer, Dictionary<string, float> cache, Requests requested)
+    {
+        if (Environment.TickCount64 < _retry) return false;
         try
         {
-            if (!_initialized)
+            if (_device == 0)
             {
-                _unavailable = true;
-                if (computer.Hardware.Count(HardwareScanner.IsGpuHardware) != 1 || nvmlInit_v2() != 0)
+                _retry = Environment.TickCount64 + 30000;
+                if (computer.Hardware.Count(g => g.HardwareType == HardwareType.GpuNvidia) != 1 || (!_initialized && nvmlInit_v2() != 0))
                     return false;
                 _initialized = true;
                 if (nvmlDeviceGetCount_v2(out uint count) != 0 || count != 1 ||
                     nvmlDeviceGetHandleByIndex_v2(0, out _device) != 0)
                     return false;
-                _unavailable = false;
+                _retry = 0;
             }
 
+            uint power = 0, clock = 0;
+            var fan = new FanInfo { Version = (1u << 24) | (uint)Marshal.SizeOf<FanInfo>() };
             // 任一查询失败时整组回退，避免混用不同采样周期的读数。
             if (nvmlDeviceGetUtilizationRates(_device, out var load) != 0 || load.Gpu > 100 ||
                 nvmlDeviceGetTemperature(_device, 0, out uint temp) != 0 || temp is 0 or > 150 ||
-                nvmlDeviceGetPowerUsage(_device, out uint power) != 0 || power > 1200000 ||
+                (requested.Power && (nvmlDeviceGetPowerUsage(_device, out power) != 0 || power > 1000 * HardwareCalibration.Ceiling("GPU.Power"))) ||
+                (requested.Clock && (nvmlDeviceGetClockInfo(_device, 0, out clock) != 0 || clock > HardwareCalibration.Ceiling("GPU.Clock"))) ||
+                (requested.Fan && nvmlDeviceGetFanSpeedRPM(_device, ref fan) != 0) ||
                 nvmlDeviceGetMemoryInfo(_device, out var mem) != 0 || mem.Total == 0 || mem.Used > mem.Total)
             {
-                _unavailable = true;
+                Dispose();
+                _retry = Environment.TickCount64 + 30000;
                 return false;
             }
             cache["GPU.Load"] = load.Gpu;
             cache["GPU.Temp"] = temp;
-            cache["GPU.Power"] = power / 1000f;
+            if (requested.Power) cache["GPU.Power"] = power / 1000f;
+            if (requested.Clock) cache["GPU.Clock"] = clock;
+            if (requested.Fan) cache["GPU.Fan"] = fan.Speed;
             cache["GPU.VRAM.Used"] = mem.Used / 1048576f;
             cache["GPU.VRAM.Total"] = mem.Total / 1048576f;
             return true;
         }
         catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
         {
-            _unavailable = true;
+            _retry = Environment.TickCount64 + 30000;
             return false;
         }
     }
@@ -56,11 +66,16 @@ internal sealed class NvidiaMetrics : IDisposable
     public void Dispose()
     {
         if (_initialized) nvmlShutdown();
-        _initialized = _unavailable = false;
+        _initialized = false;
+        _device = 0;
+        _retry = 0;
     }
 
     [StructLayout(LayoutKind.Sequential)] private struct Utilization { public uint Gpu, Memory; }
     [StructLayout(LayoutKind.Sequential)] private struct Memory { public ulong Total, Free, Used; }
+    [StructLayout(LayoutKind.Sequential)] private struct FanInfo { public uint Version, Index, Speed; }
+    [DllImport(Lib), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] private static extern int nvmlDeviceGetClockInfo(nint device, uint type, out uint mhz);
+    [DllImport(Lib), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] private static extern int nvmlDeviceGetFanSpeedRPM(nint device, ref FanInfo fan);
     private const string Lib = "nvml.dll";
     [DllImport(Lib), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] private static extern int nvmlInit_v2();
     [DllImport(Lib), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] private static extern int nvmlShutdown();

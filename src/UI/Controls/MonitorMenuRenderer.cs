@@ -70,8 +70,8 @@ internal sealed class MonitorMenuRenderer : ToolStripRenderer
         var ink = !item.Enabled ? UIColors.TextSub : item.Selected ? UIColors.Primary : UIColors.TextMain;
         const TextFormatFlags flags = TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter |
             TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
-        if (!string.IsNullOrEmpty(item.Name))
-            TextRenderer.DrawText(e.Graphics, item.Name, Icons, new Rectangle(UIUtils.S(10),0,UIUtils.S(24),height),
+        if (!item.Checked && item.Tag is string glyph && glyph.Length != 0)
+            TextRenderer.DrawText(e.Graphics, glyph, Icons, new Rectangle(UIUtils.S(10),0,UIUtils.S(24),height),
                 item.Selected ? UIColors.Primary : UIColors.TextSub, flags | TextFormatFlags.HorizontalCenter);
         TextRenderer.DrawText(e.Graphics, item.Text, item.Font,
             new Rectangle(left, 0, Math.Max(0, width - left - right), height),
@@ -87,8 +87,12 @@ internal sealed class MonitorMenuRenderer : ToolStripRenderer
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         if (item.Checked)
             e.Graphics.DrawLines(pen, new Point[] { new(x-d, y), new(x-d/3,y+d*2/3), new(x+d,y-d) });
-        else
+        if (item.HasDropDownItems)
+        {
+            x = width - UIUtils.S(18);
+            pen.Color = UIColors.TextSub;
             e.Graphics.DrawLines(pen, new Point[] { new(x-d/2,y-d), new(x+d/2,y), new(x-d/2,y+d) });
+        }
     }
 
     protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)

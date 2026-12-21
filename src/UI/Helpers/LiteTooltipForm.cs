@@ -168,19 +168,19 @@ namespace SlimMonitor.src.UI.Helpers
                     // 任务栏在右 -> 窗口显示在左侧
                     x = targetRect.Left - w - S(4);
                     // 防止超出屏幕左边缘
-                    if (x < workArea.Left) x = workArea.Left + 4;
+                    if (x < workArea.Left) x = workArea.Left + S(4);
                 }
                 else
                 {
                     // 任务栏在左 -> 窗口显示在右侧
                     x = targetRect.Right + S(4);
                     // 防止超出屏幕右边缘
-                    if (x + w > workArea.Right) x = workArea.Right - w - 4;
+                    if (x + w > workArea.Right) x = workArea.Right - w - S(4);
                 }
 
                 // Y轴边界检查 (防止上下超出屏幕)
-                if (y < workArea.Top) y = workArea.Top + 4;
-                if (y + h > workArea.Bottom) y = workArea.Bottom - h - 4;
+                if (y < workArea.Top) y = workArea.Top + S(4);
+                if (y + h > workArea.Bottom) y = workArea.Bottom - h - S(4);
             }
             else
             {
@@ -193,8 +193,8 @@ namespace SlimMonitor.src.UI.Helpers
                 y = targetRect.Top - h - S(4);
 
                 // --- X轴约束 ---
-                if (x < workArea.Left) x = workArea.Left + 4;
-                if (x + w > workArea.Right) x = workArea.Right - w - 4;
+                if (x < workArea.Left) x = workArea.Left + S(4);
+                if (x + w > workArea.Right) x = workArea.Right - w - S(4);
 
                 // --- Y轴约束 ---
                 // [逻辑优化] 修正多显示器下的坐标判断 (原代码未考虑 workArea.Top 偏移)
@@ -276,8 +276,8 @@ namespace SlimMonitor.src.UI.Helpers
                 // 绘制组内项目
                 foreach (var item in group.Items)
                 {
-                    var label = item.BoundConfig.TaskbarLabel;
-                    if (string.IsNullOrWhiteSpace(label)) label = item.BoundConfig.DefaultLabel;
+                    var label = item.BoundConfig?.TaskbarLabel;
+                    if (string.IsNullOrWhiteSpace(label)) label = item.BoundConfig?.DefaultLabel ?? item.Label;
                     string value = item.GetFormattedText(true);
                     var bounds = new Rectangle(paddingX, currentY, Width - paddingX * 2, rowHeight);
                     HorizontalRenderer.DrawPair(g, bounds, label, value, smallFont, smallFont, labelColor, item.GetTextColor(_theme));

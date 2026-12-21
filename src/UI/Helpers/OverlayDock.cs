@@ -38,7 +38,7 @@ internal static class OverlayDock
             best = edge;
             hidden = target;
         }
-        if (bounds.Width > strip && bounds.Height > strip && area.Contains(bounds))
+        if (bounds.Width > strip && bounds.Height > strip && Rectangle.Inflate(area, tolerance, tolerance).Contains(bounds))
         {
             Consider(DockEdge.Left, bounds.Left - area.Left, new(area.Left + strip - bounds.Width, bounds.Top));
             Consider(DockEdge.Right, area.Right - bounds.Right, new(area.Right - strip, bounds.Top));

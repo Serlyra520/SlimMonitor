@@ -1,3 +1,4 @@
+using static SlimMonitor.src.UI.Helpers.NativeMethods;
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -94,6 +95,8 @@ namespace SlimMonitor.src.UI.Helpers
                 GetWindowThreadProcessId(window, out uint pid);
                 if (pid == Environment.ProcessId) continue;
                 if ((GetWindowLong(window, GWL_EXSTYLE) & WS_EX_TRANSPARENT) != 0) continue;
+                if ((GetWindowLong(window, -20) & WS_EX_LAYERED) != 0 &&
+                    GetLayeredWindowAttributes(window, out _, out byte alpha, out uint flags) && (flags & 2) != 0 && alpha == 0) continue;
                 if (DwmGetWindowAttribute(window, DWMWA_CLOAKED, out int hidden, sizeof(int)) == 0 && hidden != 0) continue;
                 return true;
             }
@@ -134,7 +137,7 @@ namespace SlimMonitor.src.UI.Helpers
                 if (isWin11)
                 {
                     _form.Region = null;
-                    int preference = ThemeManager.Current.Layout.CornerRadius <= 0 ? 1 : DWMWCP_ROUND;
+                    int preference = ThemeManager.Current.Layout.CornerRadius switch { <= 0 => 1, <= 5 => 3, _ => DWMWCP_ROUND };
                     DwmSetWindowAttribute(_form.Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref preference, sizeof(int));
                     int borderColor = DWMWA_COLOR_NONE;
                     DwmSetWindowAttribute(_form.Handle, DWMWA_BORDER_COLOR, ref borderColor, sizeof(int));
@@ -151,7 +154,8 @@ namespace SlimMonitor.src.UI.Helpers
                     }
 
                     using var gp = new GraphicsPath();
-                    int d = r * 2;
+                    int d = Math.Min(Math.Min(_form.Width, _form.Height), 2 * Math.Min(r, 4096));
+                    if (d <= 0) return;
                     gp.AddArc(0, 0, d, d, 180, 90);
                     gp.AddArc(_form.Width - d, 0, d, d, 270, 90);
                     gp.AddArc(_form.Width - d, _form.Height - d, d, d, 0, 90);
@@ -170,21 +174,18 @@ namespace SlimMonitor.src.UI.Helpers
         // =================================================================
         public static int RegisterTaskbarCreatedMessage()
         {
-            int msgId = RegisterWindowMessage("TaskbarCreated");
-            if (msgId != 0)
-            {
-                ChangeWindowMessageFilter((uint)msgId, MSGFLT_ADD);
-            }
-            return msgId;
+            return RegisterWindowMessage("TaskbarCreated");
         }
 
+        internal static void AllowTaskbarMessage(IntPtr handle, int msg)
+        {
+            if (msg != 0) ChangeWindowMessageFilterEx(handle, (uint)msg, 1, IntPtr.Zero);
+        }
+
+        [DllImport("user32.dll")] private static extern bool GetLayeredWindowAttributes(IntPtr h, out uint key, out byte alpha, out uint flags);
         [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
-        [DllImport("user32.dll", SetLastError = true)] private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
-        [DllImport("user32.dll", SetLastError = true)] private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
-        [DllImport("user32.dll", SetLastError = true)] private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint flags);
-        [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool SetForegroundWindow(IntPtr hWnd);
         [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)] public static extern int RegisterWindowMessage(string lpString);
-        [DllImport("user32.dll", SetLastError = true)] public static extern bool ChangeWindowMessageFilter(uint message, uint dwFlag);
+        [DllImport("user32.dll", SetLastError = true)] private static extern bool ChangeWindowMessageFilterEx(IntPtr h, uint message, uint dwFlag, IntPtr filter);
 
         public const uint MSGFLT_ADD = 1;
         private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);

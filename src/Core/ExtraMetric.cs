@@ -61,6 +61,7 @@ public sealed record ExtraMetric(string Kind, string Target = "", string Device 
 
     public static ReadOnlySpan<char> KindFrom(string key)
     {
+        if (string.IsNullOrEmpty(key) || !key.StartsWith("EXT.", StringComparison.Ordinal)) return default;
         var text = key.AsSpan(4);
         int end = text.IndexOf('/');
         return end < 0 ? text : text[..end];

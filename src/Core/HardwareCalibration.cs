@@ -21,6 +21,8 @@ internal sealed class HardwareCalibration
     private static readonly Dictionary<string, Rule> ByKey = Rules.ToDictionary(r => r.Key);
     private readonly Dictionary<string, (long Time, int Count, float Minimum)> _peaks = new();
 
+    internal static int Ceiling(string key) => ByKey[key].Ceiling;
+
     internal static bool Supports(string key) => ByKey.ContainsKey(key);
 
     internal static float Limit(Settings settings, string key)
@@ -36,7 +38,7 @@ internal sealed class HardwareCalibration
         Settings? defaults = null;
         foreach (var rule in Rules)
         {
-            if (settings.ManualLimits.TryGetValue(rule.Key, out float manual) && (!float.IsFinite(manual) || manual < 1))
+            if (settings.ManualLimits.TryGetValue(rule.Key, out float manual) && (!float.IsFinite(manual) || manual < 1 || manual > rule.Ceiling))
                 settings.ManualLimits.Remove(rule.Key);
             var value = rule.Learned(settings);
             if (!float.IsFinite(value) || value <= 0 || value > rule.Ceiling)

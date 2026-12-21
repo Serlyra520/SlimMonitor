@@ -14,6 +14,21 @@ namespace SlimMonitor.ThemeEditor
         /// <summary>
         /// 主题目录
         /// </summary>
+        private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
+
+        internal static bool IsValidName(string? name)
+        {
+            if (string.IsNullOrWhiteSpace(name) || name != name.Trim() || name.EndsWith('.') ||
+                name.Length > 120 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                name.Contains('/') || name.Contains('\\') || ThemeManager.IsPreset(name)) return false;
+            string stem = name.Split('.')[0].TrimEnd().ToUpperInvariant();
+            return stem is not ("CON" or "AUX" or "PRN" or "NUL" or "CONIN$" or "CONOUT$") &&
+                !(stem.Length == 4 && stem[..3] is "COM" or "LPT" && "123456789¹²³".Contains(stem[3]));
+        }
+
+        private static string CustomPath(string name) => IsValidName(name)
+            ? Path.Combine(Dir, name + ".json") : throw new ArgumentException(LanguageManager.T("Editor.InvalidName"));
+
         private static string Dir => ThemeManager.ThemeDir;
 
         /// <summary>
@@ -33,11 +48,8 @@ namespace SlimMonitor.ThemeEditor
         /// </summary>
         public static void SaveTheme(string name, Theme theme)
         {
-            string path = Path.Combine(Dir, name + ".json");
-            string json = JsonSerializer.Serialize(theme, new JsonSerializerOptions
-            {
-                WriteIndented = true
-            });
+            string path = CustomPath(name);
+            string json = JsonSerializer.Serialize(theme, Options);
 
             SafeWrite(path, json);
         }
@@ -47,7 +59,7 @@ namespace SlimMonitor.ThemeEditor
         /// </summary>
         public static void CreateTheme(string name)
         {
-            string path = Path.Combine(Dir, name + ".json");
+            string path = CustomPath(name);
 
             if (File.Exists(path))
                 throw new Exception("Theme already exists: " + name);
@@ -62,8 +74,8 @@ namespace SlimMonitor.ThemeEditor
         /// </summary>
         public static void RenameTheme(string src, string dst)
         {
-            string srcPath = Path.Combine(Dir, src + ".json");
-            string dstPath = Path.Combine(Dir, dst + ".json");
+            string srcPath = CustomPath(src);
+            string dstPath = CustomPath(dst);
 
             if (!File.Exists(srcPath))
                 throw new FileNotFoundException("Source theme missing: " + src);
@@ -79,7 +91,7 @@ namespace SlimMonitor.ThemeEditor
         /// </summary>
         public static void DeleteTheme(string name)
         {
-            string path = Path.Combine(Dir, name + ".json");
+            string path = CustomPath(name);
             if (File.Exists(path))
                 File.Delete(path);
         }
@@ -89,13 +101,13 @@ namespace SlimMonitor.ThemeEditor
         /// </summary>
         private static void SafeWrite(string path, string content)
         {
-            string tmp = path + ".tmp";
-
-            File.WriteAllText(tmp, content);
-
-            File.Move(tmp, path, true);
-
-            if (File.Exists(tmp)) File.Delete(tmp);
+            string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(tmp, content);
+                File.Move(tmp, path, true);
+            }
+            finally { File.Delete(tmp); }
         }
     }
 }

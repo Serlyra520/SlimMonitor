@@ -11,6 +11,9 @@ internal sealed class CanvasPage : SettingsPageBase
     private CanvasMetric Selected => Model.Items[_selected];
     private int _selected;
     private bool _sync;
+    private readonly Stack<CanvasLayout> _undo = new(), _redo = new();
+    private readonly Dictionary<int, Rectangle> _selection = new();
+    private readonly ToolTip _tips = new();
     private bool _ready;
     private Theme? _theme;
     private string? _themeFile;
@@ -77,6 +80,23 @@ internal sealed class CanvasPage : SettingsPageBase
             _themeFile = null;
         }
         _sync = true;
+        _selection.Clear();
+        if (_undo.Concat(_redo).Any(snapshot => snapshot.Items.Any(item => !_samples.ContainsKey(item.Key) ||
+            !Config.MonitorItems.Any(m => m.Key == item.Key))))
+        {
+            _undo.Clear();
+            _redo.Clear();
+        }
+        var names = Config.CanvasPresets.Keys.Prepend(LanguageManager.T("Editor.DefaultLayout")).ToArray();
+        if (!_presets.Items.Cast<string>().SequenceEqual(names))
+        {
+            _presets.Items.Clear();
+            _presets.Items.AddRange(names);
+            _undo.Clear();
+            _redo.Clear();
+        }
+        _presets.SelectedIndex = Math.Max(0, _presets.Items.IndexOf(Config.ActivePreset));
+        _deletePreset.Enabled = _presets.SelectedIndex > 0;
         _use.Checked = Config.CanvasActive;
         _snap.Checked = Model.Snap;
         _sync = false;
@@ -97,7 +117,8 @@ internal sealed class CanvasPage : SettingsPageBase
         _deletePreset.Enabled = _presets.SelectedIndex > 0;
         _presets.Inner.SelectedIndexChanged += (_, _) =>
         {
-            if (_presets.SelectedIndex < 0) return;
+            if (_sync || _presets.SelectedIndex < 0) return;
+            _undo.Clear(); _redo.Clear(); _selection.Clear();
             Config.ActivePreset = _presets.SelectedIndex == 0 ? "" : _presets.Text;
             _deletePreset.Enabled = _presets.SelectedIndex > 0;
             _snap.Checked = Model.Snap;
@@ -162,6 +183,7 @@ internal sealed class CanvasPage : SettingsPageBase
         });
         bar.Controls.AddRange([sourceField, add, library, snap, use]);
         var right = new Panel { Dock = DockStyle.Right, Width = S(246), BackColor = Color.White, AutoScroll = true };
+        DpiChangedAfterParent += (_, _) => right.Width = (int)Math.Round(246 * DeviceDpi / 96d);
         int y = 12;
         void Row(string label, Control first, Control? second = null)
         {
@@ -186,6 +208,7 @@ internal sealed class CanvasPage : SettingsPageBase
             _manualColors.AddRange([button, reset]);
             void Set(string color)
             {
+                Checkpoint();
                 if (paper) Model.Background = color;
                 else Selected.Color = color;
                 SyncFields();
@@ -208,6 +231,7 @@ internal sealed class CanvasPage : SettingsPageBase
         _unit.TextChanged += (_, _) =>
         {
             if (_sync) return;
+            Checkpoint();
             Selected.Unit = _unit.Text;
             _surface.Invalidate();
         };
@@ -229,22 +253,24 @@ internal sealed class CanvasPage : SettingsPageBase
         raise.Click += (_, _) =>
         {
             var item = Selected;
-            Model.Items.RemoveAt(_selected);
+            Checkpoint();
+        Model.Items.RemoveAt(_selected);
             Model.Items.Add(item);
             SelectLayer(Model.Items.Count - 1);
         };
         _remove.Click += (_, _) => RemoveMetric();
         _layers.SelectedIndexChanged += (_, _) =>
         {
-            if (!_sync && _layers.SelectedIndex >= 0) { _selected = _layers.SelectedIndex; SyncFields(); }
+            if (!_sync && _layers.SelectedIndex >= 0) { _selection.Clear(); _selected = _layers.SelectedIndex; SyncFields(); }
         };
-        _name.TextChanged += (_, _) => { if (!_sync) { Selected.Label = _name.Text; _surface.Invalidate(); } };
-        _style.SelectedIndexChanged += (_, _) => { if (!_sync) { Selected.Style = (CanvasStyle)_style.SelectedIndex; _surface.Invalidate(); } };
-        _size.ValueChanged += (_, _) => { if (!_sync) { Selected.Size = (int)_size.Value; _surface.Invalidate(); } };
+        _name.TextChanged += (_, _) => { if (!_sync) { Checkpoint(); Selected.Label = _name.Text; _surface.Invalidate(); } };
+        _style.SelectedIndexChanged += (_, _) => { if (!_sync) { Checkpoint(); Selected.Style = (CanvasStyle)_style.SelectedIndex; _surface.Invalidate(); } };
+        _size.ValueChanged += (_, _) => { if (!_sync) { Checkpoint(); Selected.Size = (int)_size.Value; _surface.Invalidate(); } };
         foreach (var input in new[] { _width, _height, _x, _y, _w, _h })
             input.ValueChanged += (_, _) =>
             {
                 if (_sync) return;
+                Checkpoint();
                 Model.Width = (int)_width.Value;
                 Model.Height = (int)_height.Value;
                 Selected.Bounds = new Rectangle((int)_x.Value, (int)_y.Value, (int)_w.Value, (int)_h.Value);
@@ -272,7 +298,7 @@ internal sealed class CanvasPage : SettingsPageBase
 
     private void ReloadSources()
     {
-        if (_source.Items.Count == Config.MonitorItems.Count) return;
+
         int index = _source.SelectedIndex;
         _source.BeginUpdate();
         _source.Items.Clear();
@@ -285,12 +311,14 @@ internal sealed class CanvasPage : SettingsPageBase
         _source.EndUpdate();
         _source.DropDownWidth = S(386);
         _layers.DropDownWidth = S(360);
-        _source.SelectedIndex = index >= 0 && index < _source.Items.Count ? index :
+        _source.SelectedIndex = _source.Items.Count == 0 ? -1 : index >= 0 && index < _source.Items.Count ? index :
             Math.Max(0, Config.MonitorItems.FindIndex(m => m.Key == "CPU.Load"));
     }
 
     private void AddMetric()
     {
+        if ((uint)_source.SelectedIndex >= (uint)Config.MonitorItems.Count) return;
+        Checkpoint();
         var item = new CanvasMetric { Key = Config.MonitorItems[_source.SelectedIndex].Key };
         var source = Config.MonitorItems[_source.SelectedIndex].Source;
         if (source != null) item.Style = CanvasStyle.Pair;
@@ -318,13 +346,16 @@ internal sealed class CanvasPage : SettingsPageBase
     private void RemoveMetric()
     {
         if (Model.Items.Count == 1) return;
+        Checkpoint();
         Model.Items.RemoveAt(_selected);
         SelectLayer(Math.Min(_selected, Model.Items.Count - 1));
     }
 
     private void SelectLayer(int index)
     {
-        _selected = index;
+        if (Model.Items.Count == 0) return;
+        _selection.Clear();
+        _selected = index = Math.Clamp(index, 0, Model.Items.Count - 1);
         _sync = true;
         _layers.BeginUpdate();
         for (int i = 0; i < Model.Items.Count; i++)
@@ -356,6 +387,8 @@ internal sealed class CanvasPage : SettingsPageBase
         _remove.Enabled = Model.Items.Count > 1;
         _ink.BackColor = ThemeManager.ParseColor(Config.SmartStyle || string.IsNullOrEmpty(Selected.Color) ? _theme!.Color.ValueSafe : Selected.Color);
         _paper.BackColor = ThemeManager.ParseColor(Config.SmartStyle || string.IsNullOrEmpty(Model.Background) ? _theme!.Color.Background : Model.Background);
+        _tips.SetToolTip(_ink, $"#{_ink.BackColor.R:X2}{_ink.BackColor.G:X2}{_ink.BackColor.B:X2}");
+        _tips.SetToolTip(_paper, $"#{_paper.BackColor.R:X2}{_paper.BackColor.G:X2}{_paper.BackColor.B:X2}");
         _sync = false;
         _surface.Invalidate();
     }
@@ -396,6 +429,8 @@ internal sealed class CanvasPage : SettingsPageBase
         CanvasRenderer.Draw(g, Model, _theme, Zoom, _samples, preview: true, automatic: Config.SmartStyle);
         g.Restore(state);
         using var pen = new Pen(UIColors.Primary, Math.Max(1, ScaleFactor));
+        foreach (var index in _selection.Keys)
+            if (index < Model.Items.Count) g.DrawRectangle(pen, BoundsOf(Model.Items[index]));
         g.DrawRectangle(pen, BoundsOf(Selected));
         using var brush = new SolidBrush(UIColors.Primary);
         g.FillRectangle(brush, HandleOf(Selected));
@@ -410,8 +445,17 @@ internal sealed class CanvasPage : SettingsPageBase
         {
             int index = Model.Items.FindLastIndex(item => BoundsOf(item).Contains(e.Location));
             if (index == -1) { _surface.Capture = false; return; }
-            SelectLayer(index);
+            if (ModifierKeys.HasFlag(Keys.Control))
+            {
+                if (!_selection.Remove(index) && index != _selected) _selection.Add(index, Model.Items[index].Bounds);
+                _surface.Capture = false;
+                _surface.Invalidate();
+                return;
+            }
+            if (index != _selected && !_selection.ContainsKey(index)) SelectLayer(index);
         }
+        Checkpoint();
+        foreach (var key in _selection.Keys.ToArray()) _selection[key] = Model.Items[key].Bounds;
         _origin = e.Location;
         _start = Selected.Bounds;
         _surface.Capture = true;
@@ -431,8 +475,34 @@ internal sealed class CanvasPage : SettingsPageBase
         Place(_start, dx, dy, _resize);
     }
 
+    private void Checkpoint()
+    {
+        if (_undo.Count >= 60)
+        {
+            var recent = _undo.Take(40).Reverse().ToArray();
+            _undo.Clear();
+            foreach (var layout in recent) _undo.Push(layout);
+        }
+        _undo.Push(Model.Copy());
+        _redo.Clear();
+    }
+
     private void MoveMetric(object? sender, KeyEventArgs e)
     {
+        if (e.Control && e.KeyCode is Keys.Z or Keys.Y)
+        {
+            var source = e.KeyCode == Keys.Z ? _undo : _redo;
+            var destination = e.KeyCode == Keys.Z ? _redo : _undo;
+            if (source.TryPop(out var layout))
+            {
+                destination.Push(Model.Copy());
+                if (Config.ActivePreset == "") Config.DefaultCanvas = layout;
+                else Config.CanvasPresets[Config.ActivePreset] = layout;
+                SelectLayer(_selected);
+            }
+            e.Handled = true;
+            return;
+        }
         if (e.KeyCode == Keys.Delete) RemoveMetric();
         else
         {
@@ -441,6 +511,8 @@ internal sealed class CanvasPage : SettingsPageBase
                 Keys.Up => (0, -1), Keys.Down => (0, 1), Keys.Left => (-1, 0), Keys.Right => (1, 0), _ => (0, 0)
             };
             if (x == 0 && y == 0) return;
+            Checkpoint();
+            foreach (var key in _selection.Keys.ToArray()) _selection[key] = Model.Items[key].Bounds;
             Place(Selected.Bounds, x, y, e.Shift);
         }
         e.Handled = true;
@@ -453,14 +525,35 @@ internal sealed class CanvasPage : SettingsPageBase
             r.Width = Math.Min(Model.Width - r.X, r.Width + dx);
             r.Height = Math.Min(Model.Height - r.Y, r.Height + dy);
         }
-        else r.Offset(dx, dy);
+        else
+        {
+            if (_selection.Count > 0)
+            {
+                foreach (var (index, start) in _selection)
+                {
+                    var target = start;
+                    target.Offset(dx, dy);
+                    Model.Items[index].Place(target, Model);
+                }
+            }
+            else if (Model.Snap && _surface.Capture)
+            {
+                foreach (var item in Model.Items)
+                {
+                    if (item == Selected) continue;
+                    if (Math.Abs(r.Left + dx - item.Bounds.Left) <= 2) dx = item.Bounds.Left - r.Left;
+                    if (Math.Abs(r.Top + dy - item.Bounds.Top) <= 2) dy = item.Bounds.Top - r.Top;
+                }
+            }
+            r.Offset(dx, dy);
+        }
         Selected.Place(r, Model);
         SyncFields();
     }
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) _theme?.DisposeFonts();
+        if (disposing) { _tips.Dispose(); _theme?.DisposeFonts(); }
         base.Dispose(disposing);
     }
 }

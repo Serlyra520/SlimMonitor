@@ -63,7 +63,7 @@ public sealed class ThemeEditorForm : Form
         actions.Controls.AddRange([save, use]);
         bottom.Controls.Add(actions);
         save.Click += (_, _) => Run(SaveTheme);
-        use.Click += (_, _) => Run(() => { SaveTheme(); _apply(_name); Close(); });
+        use.Click += (_, _) => Run(() => { SaveTheme(); if (!_dirty) { _apply(_name); Close(); } });
         var inspector = new Panel { Dock = DockStyle.Left, Width = S(384), Padding = S(new Padding(0,0,18,0)) };
         var tabs = new FlowLayoutPanel { Dock = DockStyle.Top, Height = S(52), WrapContents = false };
         foreach (string title in new[] { LanguageManager.T("Editor.Colors"), LanguageManager.T("Editor.Fonts"), LanguageManager.T("Editor.Layout") })
@@ -138,7 +138,7 @@ public sealed class ThemeEditorForm : Form
         {
             control.AccessibleName = label;
             _fields.Controls.Add(new Label { Text = label, AutoEllipsis = true, ForeColor = UIColors.TextSub,
-                TextAlign = ContentAlignment.MiddleLeft, Bounds = new Rectangle(S(16), y, S(142), S(38)) });
+                TextAlign = ContentAlignment.MiddleLeft, Bounds = new Rectangle(S(16), y, Math.Max(S(80), S(306) - control.Width), S(38)) });
             control.Location = new Point(S(330) - control.Width, y + (S(38) - control.Height)/2);
             _fields.Controls.Add(control);
             y += S(40);
@@ -150,7 +150,7 @@ public sealed class ThemeEditorForm : Form
             {
                 button.Text = hex;
                 button.BackColor = ThemeManager.ParseColor(hex);
-                button.ForeColor = button.BackColor.GetBrightness() < .56 ? Color.White : UIColors.TextMain;
+                button.ForeColor = (.2126 * button.BackColor.R + .7152 * button.BackColor.G + .0722 * button.BackColor.B) < 145 ? Color.White : UIColors.TextMain;
             }
             SetColor(value);
             button.Click += (_, _) =>
@@ -197,12 +197,14 @@ public sealed class ThemeEditorForm : Form
         else if (_tab == 1)
         {
             var f = _theme.Font;
-            var names = FontFamily.Families.Select(font => { using (font) return font.Name; }).ToArray();
+            var names = Task.Run(() => FontFamily.Families.Select(font => { using (font) return font.Name; }).ToArray());
             void Family(string label, string name, Action<string> update)
             {
                 var box = new LiteComboBox { Width = S(166) };
-                box.Items.AddRange(names);
-                box.SelectedItem = name;
+                if (string.IsNullOrWhiteSpace(name)) name = f.Family;
+                box.Items.Add(name);
+                box.SelectedIndex = 0;
+                _ = PopulateFonts(box, names);
                 box.Inner.SelectionChangeCommitted += (_, _) => { update(box.Inner.Text); Changed(); };
                 Add(label, box);
             }
@@ -232,8 +234,26 @@ public sealed class ThemeEditorForm : Form
         _fields.ResumeLayout(true);
     }
 
+    private static async Task PopulateFonts(LiteComboBox box, Task<string[]> names)
+    {
+        try
+        {
+            var list = await names;
+            if (box.IsDisposed) return;
+            box.Inner.BeginUpdate();
+            try { box.Items.AddRange(list.Where(n => !box.Items.Contains(n)).ToArray()); }
+            finally { box.Inner.EndUpdate(); }
+        }
+        catch (Exception ex) { DiagnosticsLog.Write("Fonts", ex); }
+    }
+
     private void SaveTheme()
     {
+        if (ThemeManager.IsPreset(_name))
+        {
+            if (_dirty) NameTheme(true, false);
+            return;
+        }
         _theme.Name = _name;
         ThemeFileService.SaveTheme(_name, _theme);
         Text = LanguageManager.T("Menu.ThemeEditor") + "   " + LanguageManager.T("Editor.Saved");
@@ -251,7 +271,7 @@ public sealed class ThemeEditorForm : Form
         string? name = LiteNamePrompt.Ask(this, LanguageManager.T("Editor.ThemeName"), rename ? _name : "");
         if (name == null) return;
         if (name == _name) return;
-        if (name.Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.EndsWith('.') ||
+        if (!ThemeFileService.IsValidName(name) ||
             ThemeFileService.ListThemes().Contains(name, StringComparer.OrdinalIgnoreCase))
         {
             MessageBox.Show(this, LanguageManager.T("Editor.InvalidName"), Text);

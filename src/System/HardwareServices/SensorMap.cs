@@ -12,10 +12,9 @@ namespace SlimMonitor.src.SystemServices
     public class SensorMap
     {
         // 核心映射字典
-        private readonly Dictionary<string, ISensor> _map = new();
+        private readonly Dictionary<string, ISensor> _map = new(StringComparer.OrdinalIgnoreCase);
         
         // ★★★ [新增] 引入子服务：风扇匹配器 (解耦) ★★★
-        private readonly FanMapper _fanMapper = new FanMapper();
 
         // 高性能缓存
         // CPU 核心传感器对 (用于加权平均计算)
@@ -33,20 +32,19 @@ namespace SlimMonitor.src.SystemServices
         // ★★★ [新增] 缓存总线传感器 (用于 Zen 5 频率修正) ★★★
         public ISensor? CpuBusSpeedSensor { get; private set; }
 
-        private DateTime _lastMapBuild = DateTime.MinValue;
+        private long _lastMapBuild = -600000;
         
         // ★★★ [优化 1] 移除了全系统传感器指纹相关字段 ★★★
         private readonly object _lock = new object();
         
         // ★★★ [新增] 配置引用 ★★★
-        private Settings _cfg;
 
         // [Fix] 回归 v1.2.9 的简单逻辑
         // 只有在初始化时才需要 build，之后除非手动触发或 10 分钟兜底，否则不需要任何检测。
         // 返回是否重建，便于取值服务同步传感器对象缓存。
         public bool EnsureFresh(Computer computer, Settings cfg)
         {
-            if ((DateTime.Now - _lastMapBuild).TotalMinutes > 10)
+            if (Environment.TickCount64 - _lastMapBuild >= 600000)
             {
                 Rebuild(computer, cfg);
                 return true;
@@ -84,7 +82,7 @@ namespace SlimMonitor.src.SystemServices
         {
             lock (_lock)
             {
-                return new Dictionary<string, ISensor>(_map);
+                return new Dictionary<string, ISensor>(_map, _map.Comparer);
             }
         }
 
@@ -109,7 +107,6 @@ namespace SlimMonitor.src.SystemServices
         // =======================================================================
         public void Rebuild(Computer computer, Settings cfg) // ★ 签名修改
         {
-            _cfg = cfg;
             // 1. 准备临时容器 (线程安全)
             var newMap = new Dictionary<string, ISensor>(StringComparer.OrdinalIgnoreCase); // 使用忽略大小写的比较器，减少字符串重复
             var newCpuCache = new List<CpuCoreSensors>();
@@ -150,20 +147,16 @@ namespace SlimMonitor.src.SystemServices
                     // 优先查找名为 "Bus Speed" 的时钟传感器
                     if (newBusSensor == null)
                     {
-                        newBusSensor = hw.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Clock && s.Name.Contains("Bus Speed"));
+                        newBusSensor = hw.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Clock && Has(s.Name, "Bus Speed"));
                     }
 
                     // 查找所有核心频率 (排除总线频率)
-                    var clocks = hw.Sensors.Where(s => s.SensorType == SensorType.Clock && Has(s.Name, "core") && !Has(s.Name, "bus"));
-                    
-                    foreach (var clock in clocks)
+                    var loads = hw.Sensors.Where(s => s.SensorType == SensorType.Load)
+                        .GroupBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
+                        .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+                    foreach (var clock in hw.Sensors.Where(s => s.SensorType == SensorType.Clock && Has(s.Name, "core") && !Has(s.Name, "bus")))
                     {
-                        // ★★★ 修复：AMD 负载叫 "CPU Core #1"，频率叫 "Core #1"，不相等。
-                        // 改用 EndsWith 匹配，既支持 Intel (名字一样) 也支持 AMD (带前缀)
-                        var load = hw.Sensors.FirstOrDefault(s => 
-                            s.SensorType == SensorType.Load && 
-                            s.Name.EndsWith(clock.Name, StringComparison.OrdinalIgnoreCase)); 
-                            
+                        if (!loads.TryGetValue(clock.Name, out var load)) loads.TryGetValue("CPU " + clock.Name, out load);
                         newCpuCache.Add(new CpuCoreSensors { Clock = clock, Load = load });
                     }
                 }
@@ -181,7 +174,6 @@ namespace SlimMonitor.src.SystemServices
                     
                     // ★★★ [新增] GPU 风扇映射 ★★★
                     var fan = hw.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Fan);
-                    if (fan == null) fan = hw.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Control);
                     if (fan != null) newMap.TryAdd("GPU.Fan", fan);
                 }
                 
@@ -201,39 +193,11 @@ namespace SlimMonitor.src.SystemServices
                     string? key = SensorMatcher.Match(hw, s); // 调用 SensorMatcher 进行识别
                     if (!string.IsNullOrEmpty(key))
                     {
-                        if (!newMap.ContainsKey(key))
-                        {
+                        if (!newMap.TryGetValue(key, out var existing) ||
+                            (existing.Hardware == hw && SensorMatcher.Score(key, s) > SensorMatcher.Score(key, existing)))
                             newMap[key] = s;
-                        }
-                        else
-                        {
-                            // [Fix] 冲突解决策略：优先选择 Vendor (非 D3D) 传感器
-                            // 必须严格保护高优先级显卡的数据，防止被低优先级显卡覆盖！
-                            var existing = newMap[key];
-                            
-                            // 1. 如果现有数据来自"更强"的显卡 (Priority数值更小)，绝对禁止覆盖！
-                            // (注意：RegisterTo 按照 0->100 顺序遍历，所以 existing 的优先级只可能 <= 当前 hw 的优先级)
-                            // 如果 existing < hw，说明它是更强的显卡写入的，直接跳过。
-                            if (HardwareRules.GetHwPriority(existing.Hardware) < HardwareRules.GetHwPriority(hw))
-                            {
-                                continue;
-                            }
-
-                            // 2. 如果优先级相同 (通常是同一张显卡的不同传感器，或者是两张同样的显卡)，
-                            // 则应用 D3D vs Vendor 优选逻辑。
-                            bool existingIsD3D = existing.Name.Contains("D3D", StringComparison.OrdinalIgnoreCase);
-                            bool newIsD3D = s.Name.Contains("D3D", StringComparison.OrdinalIgnoreCase);
-                            
-                            // 如果现有的是 D3D 而新来的不是 D3D -> 替换为新来的 (Upgrade)
-                            if (existingIsD3D && !newIsD3D)
-                            {
-                                newMap[key] = s;
-                            }
-                            // 其他情况 (Vendor vs Vendor, Vendor vs D3D) -> 保持现有 (First Wins / Vendor Wins)
-                        }
                     }
                 }
-
                 foreach (var sub in hw.SubHardware) RegisterTo(sub);
             }
 
@@ -301,7 +265,7 @@ namespace SlimMonitor.src.SystemServices
                 cfg.IsAnyEnabled("CPU.Pump") ||
                 cfg.IsAnyEnabled("CASE.Fan"))
             {
-                _fanMapper.ScanAndMapFans(computer, cfg, newMap);
+                FanMapper.ScanAndMapFans(computer, cfg, newMap);
             }
 
             // 2. 原子交换数据 (加锁)
@@ -315,7 +279,7 @@ namespace SlimMonitor.src.SystemServices
                 HasExplicitGpuSelection = selectedGpu != null;
                 CpuBusSpeedSensor = newBusSensor; // ★ 更新 Bus Sensor 缓存
                 
-                _lastMapBuild = DateTime.Now;
+                _lastMapBuild = Environment.TickCount64;
                 // ★★★ [优化 3] 指纹记录已移除 ★★★
             }
         }

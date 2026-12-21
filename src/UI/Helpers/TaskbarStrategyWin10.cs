@@ -28,7 +28,7 @@ namespace SlimMonitor.src.UI.Helpers
 
         // 优化配置
         private const int GAP_TOLERANCE = 1; // 容忍 1px 的误差，防止反复重绘造成的闪烁
-        public bool IsReady => _hReBar != IntPtr.Zero && _hMin != IntPtr.Zero;
+        public bool IsReady => IsWindow(_hReBar) && IsWindow(_hMin);
 
         public bool HasInternalLayout => true;
 

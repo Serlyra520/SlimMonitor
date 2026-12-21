@@ -13,9 +13,9 @@ namespace SlimMonitor
     public class UIController : IDisposable
     {
         private readonly Settings _cfg;
-        private readonly Form _form;
+        private readonly MainForm _form;
         private readonly HardwareMonitor _mon;
-        private Dictionary<string, float?> _readings = new(), _pending = new();
+        private Dictionary<string, double?> _readings = new(), _pending = new();
         private string[] _keys = [];
         private bool _dashboard, _battery, _paintPending;
         private (bool, bool) _power;
@@ -24,7 +24,7 @@ namespace SlimMonitor
         private readonly HardwareCalibration _calibration = new();
         internal event Action<bool>? TaskbarUpdated;
 
-        private float? ReadOnce(string key) => _readings.GetValueOrDefault(key);
+        private double? ReadOnce(string key) => _readings.GetValueOrDefault(key);
 
         private void Sample(string[] keys)
         {
@@ -50,6 +50,7 @@ namespace SlimMonitor
             else
             {
                 _layoutDirty = true;
+                Arrange();
                 _appearance.Reset();
             }
         }
@@ -65,8 +66,9 @@ namespace SlimMonitor
         private List<Column> _hxColsHorizontal = new();
         private List<Column> _hxColsTaskbar = new();
         private HorizontalLayout? _hxLayout;
-        private Dictionary<string, DateTime> _overheatStartTimes = new Dictionary<string, DateTime>();
-        public MainForm MainForm => (MainForm)_form;
+        private readonly Dictionary<string, long> _overheatStartTimes = new();
+        private long _nextAlert;
+        public MainForm MainForm => _form;
         
         // 辅助判断当前渲染状态是否为横屏 (用于 AppActions 判断是否切换了模式)
         // 只有在 Render 并在横屏分支运行后 _hxLayout 才不为 null
@@ -77,7 +79,7 @@ namespace SlimMonitor
         private List<GroupLayoutInfo> _taskbarDetails = [];
         internal List<GroupLayoutInfo> GetTaskbarDetails() => _taskbarDetails;
 
-        public UIController(Settings cfg, Form form)
+        public UIController(Settings cfg, MainForm form)
         {
             _cfg = cfg;
             _form = form;
@@ -145,8 +147,8 @@ namespace SlimMonitor
             _appearance.Reset();
 
             _timer.Interval = Math.Max(80, _cfg.RefreshMs);
+            Arrange();
             _form.Invalidate();
-            _form.Update();
         }
 
         public void RebuildLayout()
@@ -154,8 +156,8 @@ namespace SlimMonitor
             BuildMetrics();
             BuildHorizontalColumns(); 
             _layoutDirty = true;
+            Arrange();
             _form.Invalidate();
-            _form.Update();
         }
 
         public void SetDragging(bool dragging)
@@ -167,56 +169,40 @@ namespace SlimMonitor
         internal ColorConfig? AutomaticColors => _cfg.SmartStyle ? DisplayTheme.Color : null;
         internal Theme DisplayTheme => _appearance.Resolve(ThemeManager.Current);
 
-        public void Render(Graphics g)
+        private void Arrange()
         {
-            var t = DisplayTheme;
-            _layout ??= new UILayout(t);
-
+            if (!_layoutDirty || _disposed) return;
+            _layoutDirty = false;
+            var theme = DisplayTheme;
+            Size size;
+            int available = Screen.FromControl(_form).WorkingArea.Width;
             if (_cfg.CanvasActive)
             {
-                float scale = t.Layout.LayoutScale;
-                if (_layoutDirty)
-                {
-                    _layoutDirty = false;
-                    _form.ClientSize = Size.Round(new SizeF(_cfg.Canvas.Width * scale, _cfg.Canvas.Height * scale));
-                }
-                CanvasRenderer.Draw(g, _cfg.Canvas, t, scale, _canvasValues, automatic: _cfg.SmartStyle);
-                return;
+                float scale = theme.Layout.LayoutScale;
+                size = Size.Round(new SizeF(_cfg.Canvas.Width * scale, _cfg.Canvas.Height * scale));
             }
-
-            // === 横屏模式 ===
-            if (_cfg.HorizontalMode)
+            else if (_cfg.HorizontalMode)
             {
-                _hxLayout ??= new HorizontalLayout(t, _form.Width, LayoutMode.Horizontal);
-
-                // [通用方案] 动态检测是否需要重新计算布局
-                // 移至 Tick() 中低频检查，避免 Render 高频调用
-                if (_layoutDirty)
-                {
-                    int h = _hxLayout.Build(_hxColsHorizontal, availableWidth: Screen.FromControl(_form).WorkingArea.Width);
-                    // 同样建议横屏模式也使用 ClientSize
-                    // _form.Width = ... 
-                    // _form.Height = h;
-                    _form.ClientSize = new Size(_hxLayout.PanelWidth, h);
-                    _layoutDirty = false;
-                }
-                HorizontalRenderer.Render(g, t, _hxColsHorizontal, _hxLayout.PanelWidth);
-                return;
+                _hxLayout ??= new HorizontalLayout(theme, _form.Width, LayoutMode.Horizontal, _cfg, _form);
+                int height = _hxLayout.Build(_hxColsHorizontal, availableWidth: available);
+                size = new Size(_hxLayout.PanelWidth, height);
             }
-
-            // === 竖屏模式 ===
-            if (_layoutDirty)
+            else
             {
-                int h = _layout.Build(_groups, _cfg.BarHeight, _cfg.VerticalColumns, Screen.FromControl(_form).WorkingArea.Width);
-                _form.ClientSize = new Size(_layout.PanelWidth, h);
-                _layoutDirty = false;
+                int height = _layout.Build(_groups, _cfg.BarHeight, _cfg.VerticalColumns, available);
+                size = new Size(_layout.PanelWidth, height);
             }
+            if (_form.ClientSize != size) _form.ClientSize = size;
+        }
 
-            // === [关键修改] 获取布局中的看板信息 ===
-            // var dashboard = _layout.Dashboard; // 已移除
-            // ==========================================
-
-            UIRenderer.Render(g, _groups, t);
+        public void Render(Graphics g)
+        {
+            var theme = DisplayTheme;
+            if (_cfg.CanvasActive)
+                CanvasRenderer.Draw(g, _cfg.Canvas, theme, theme.Layout.LayoutScale, _canvasValues, automatic: _cfg.SmartStyle);
+            else if (_cfg.HorizontalMode)
+                HorizontalRenderer.Render(g, theme, _hxColsHorizontal, _form.ClientSize.Width);
+            else UIRenderer.Render(g, _groups, theme);
         }
 
         private bool _busy;
@@ -255,8 +241,8 @@ namespace SlimMonitor
                     }
                     if (calibrated) item.InvalidateFormat();
                     var value = ReadOnce(item.Key);
-                    bool changed = item.Value != value;
-                    item.Value = value;
+                    bool changed = item.Value != (float?)value;
+                    item.Value = (float?)value;
                     float previous = item.DisplayValue;
                     item.TickSmooth(_cfg.AnimationSpeed);
                     return calibrated || changed || item.DisplayValue != previous;
@@ -291,10 +277,12 @@ namespace SlimMonitor
                 if ((_paintPending || _layoutDirty) && _form.Visible && !_dragging &&
                     _form.WindowState != FormWindowState.Minimized && _form is not MainForm { DockedAway: true })
                 {
+                    Arrange();
                     _paintPending = false;
                     _form.Invalidate();
                 }
             }
+            catch (Exception ex) { DiagnosticsLog.Write("Sampling", ex); }
             finally
             {
                 _busy = false;
@@ -331,7 +319,7 @@ namespace SlimMonitor
             {
                 foreach (var item in taskbar)
                 {
-                    string group = item.BoundConfig.UIGroup;
+                    string group = item.BoundConfig?.UIGroup ?? "";
                     if (_taskbarDetails.Count == 0 || _taskbarDetails[^1].GroupName != group)
                         _taskbarDetails.Add(new GroupLayoutInfo(group, []));
                     _taskbarDetails[^1].Items.Add(item);
@@ -375,7 +363,7 @@ namespace SlimMonitor
                 item.TextValue = InfoService.Instance.GetValue(dashboard);
             else
             {
-                item.Value = ReadOnce(item.Key);
+                item.Value = (float?)ReadOnce(item.Key);
                 item.DisplayValue = item.Value ?? 0;
             }
             return item;
@@ -389,24 +377,27 @@ namespace SlimMonitor
                 return;
             }
 
-            if ((DateTime.Now - _cfg.LastAlertTime).TotalMinutes < 3) return;
+            long now = Environment.TickCount64;
+            if (now < _nextAlert) return;
 
             int globalThreshold = _cfg.AlertTempThreshold; 
-            int diskThreshold = Math.Min(globalThreshold - 20, 60); 
+            int diskThreshold = Math.Clamp(globalThreshold - 20, 1, 60);
 
             List<string>? alertLines = null;
+            bool diskOnly = true;
 
             void Check(string key, int threshold)
             {
-                if (ReadOnce(key) is float val && val >= threshold)
+                if (ReadOnce(key) is double val && val >= threshold)
                 {
                     if (!_overheatStartTimes.ContainsKey(key))
-                        _overheatStartTimes[key] = DateTime.Now;
+                        _overheatStartTimes[key] = now;
                     
-                    if ((DateTime.Now - _overheatStartTimes[key]).TotalSeconds >= 5)
+                    if (now - _overheatStartTimes[key] >= 5000)
                     {
                         var label = LanguageManager.T("Short." + key);
-                        var suffix = key == "DISK.Temp" ? $" (>{threshold}°C)" : "";
+                        diskOnly &= key == "DISK.Temp";
+                        var suffix = key == "DISK.Temp" ? $" (≥{threshold}°C)" : "";
                         (alertLines ??= new()).Add($"{label} {LanguageManager.T("Menu.AlertTemp")}: {val:F0}°C{suffix}");
                     }
                 }
@@ -425,15 +416,15 @@ namespace SlimMonitor
             if (alertLines != null)
             {
                 string alertTitle = LanguageManager.T("Menu.AlertTemp");
-                string thresholdText = (alertLines.Count == 1 && alertLines[0].StartsWith("DISK")) 
-                    ? $"(>{diskThreshold}°C)" 
-                    : $"(>{globalThreshold}°C)";
+                string thresholdText = (diskOnly)
+                    ? $"(≥{diskThreshold}°C)"
+                    : $"(≥{globalThreshold}°C)";
 
                 alertTitle += $" {thresholdText}";
                 string bodyText = string.Join("\n", alertLines);
                 
-                ((MainForm)_form).ShowNotification(alertTitle, bodyText, ToolTipIcon.Warning);
-                _cfg.LastAlertTime = DateTime.Now;
+                (_form).ShowNotification(alertTitle, bodyText, ToolTipIcon.Warning);
+                _nextAlert = now + 180000;
             }
         }
         public void Dispose()

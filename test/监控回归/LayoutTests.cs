@@ -39,7 +39,7 @@ internal static class LayoutTests
         var t = ThemeManager.Load("星云", true);
         Check(!ThemeManager.IsPreset(t.Name) && t.Font.Item == 9, "smart mode ignores saved skin");
         VerifyIsolation(t);
-        var options = new Settings { AutoHorizontal = true, HorizontalColumns = 2 };
+        var options = new Settings { AutoHorizontal = true, HorizontalColumns = 2, HorizontalSingleLine = false };
         var groups = Enumerable.Range(0, 5).Select(i => new GroupLayoutInfo("CPU", [new MetricItem { Key = "CPU.Load" }])).ToList();
         var vertical = new UILayout(t);
         int single = vertical.Build(groups, 4, 1);

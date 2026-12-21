@@ -49,6 +49,8 @@ Choose **Monitor log → Start recording** from the context menu. Select another
 
 Recording is off by default. Closing the log window keeps recording active. Samples stay in memory until exit. **Export to CSV or LOG before quitting.** Change the interval, buffer size and retention period under **System → Monitor log**. At either limit the oldest samples are removed.
 
+[v0.2 verification report (Chinese)](https://github.com/Serlyra520/SlimMonitor/blob/v0.2/docs/reports/2026-12-21-v0.2.md)
+
 ## Updates
 
 SlimMonitor checks this repository for a new stable release once a day by default. Disable automatic checks under **System** or check manually in **About**. Click the notification to visit GitHub. Downloads and installation are manual.

@@ -23,18 +23,6 @@ public static class MenuMonitorHelper
             if (!isTaskbarMode) title = cfg.GroupAliases.GetValueOrDefault(group.Key, title);
             var section = new ToolStripMenuItem(title);
             root.DropDownItems.Add(section);
-            // 保留面板双列指标的一键切换。
-            if (!isTaskbarMode && group.Key is "DISK" or "NET" or "DATA")
-            {
-                section.Checked = group.Any(m => m.VisibleInPanel);
-                section.CheckOnClick = true;
-                section.Click += (_, _) =>
-                {
-                    foreach (var item in group) item.VisibleInPanel = section.Checked;
-                    Commit();
-                };
-                continue;
-            }
             foreach (var item in group)
             {
                 string label = isTaskbarMode || string.IsNullOrWhiteSpace(item.UserLabel) ? item.DefaultLabel : item.UserLabel;
@@ -59,8 +47,7 @@ public static class MenuMonitorHelper
                     if (prompt && MessageBox.Show(LanguageManager.T("Editor.CalibrateNow"), "SlimMonitor",
                         MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                     {
-                        using var settings = new SettingsForm(cfg, ui!, form, "System");
-                        settings.ShowDialog(form);
+                        form.OpenSettings("System");
                     }
                 };
                 section.DropDownItems.Add(choice);

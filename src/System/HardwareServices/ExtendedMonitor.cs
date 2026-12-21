@@ -13,14 +13,15 @@ internal sealed class ExtendedMonitor : IDisposable
     private readonly Dictionary<string, NetworkProbe> _probes = new();
     private readonly object _gate = new();
     private Task _worker = Task.CompletedTask;
-    private Task<Dictionary<string, float>>? _slowTask;
-    private Dictionary<string, float> _slow = new();
-    private volatile Dictionary<string, float> _snapshot = new();
+    private Task<Dictionary<string, double>>? _slowTask;
+    private Dictionary<string, double> _slow = new();
+    private volatile Dictionary<string, double> _snapshot = new();
     private long _next, _nextSlow;
     private (bool, bool, bool) _requested;
     private bool _disposed;
+    private readonly CancellationTokenSource _lifetime = new();
 
-    public float? Get(string key) => _snapshot.TryGetValue(key, out float value) && float.IsFinite(value) ? value : null;
+    public double? Get(string key) => _snapshot.TryGetValue(key, out double value) && double.IsFinite(value) ? value : null;
 
     public void Refresh(ExtraMetric[] metrics)
     {
@@ -32,22 +33,21 @@ internal sealed class ExtendedMonitor : IDisposable
             _next = metrics.Length == 0 ? 0 : now + 900;
             _worker = Task.Run(() =>
             {
-                var result = new Dictionary<string, float>();
-                try { Collect(metrics, now, result); }
+                var result = new Dictionary<string, double>();
+                try { Collect(metrics, now, result); _snapshot = result; }
                 catch (Exception e) { Debug.WriteLine(e.Message); }
-                _snapshot = result;
             });
         }
     }
 
-    private void Collect(ExtraMetric[] metrics, long now, Dictionary<string, float> result)
+    private void Collect(ExtraMetric[] metrics, long now, Dictionary<string, double> result)
     {
         bool page = metrics.Any(m => m.Kind is "PageSize" or "PageUsed");
         bool battery = metrics.Any(m => m.Kind is "Runtime" or "Cycles" or "BatteryHealth");
         bool disks = metrics.Any(m => m.Kind == "Health");
         if (_slowTask?.IsCompleted == true)
         {
-            _slow = _slowTask.IsCompletedSuccessfully ? _slowTask.Result : new();
+            if (_slowTask.IsCompletedSuccessfully) _slow = _slowTask.Result;
             if (_slowTask.Exception != null) Debug.WriteLine(_slowTask.Exception.Message);
             _slowTask = null;
         }
@@ -55,9 +55,9 @@ internal sealed class ExtendedMonitor : IDisposable
         {
             _requested = (page, battery, disks);
             _nextSlow = now + (page ? 5000 : 30000);
-            _slowTask = Task.Run(() => SystemReadings.Slow(page, battery, disks));
+            _slowTask = Task.Run(() => SystemReadings.Slow(page, battery, disks, _lifetime.Token), _lifetime.Token);
         }
-        var memory = new Dictionary<string, float>();
+        var memory = new Dictionary<string, double>();
         if (metrics.Any(m => m.Kind is "Available" or "Commit" or "Limit" or "CommitLoad"))
             SystemReadings.Memory(memory);
 
@@ -80,7 +80,7 @@ internal sealed class ExtendedMonitor : IDisposable
 
         foreach (var metric in metrics)
         {
-            float? value = null;
+            double? value = null;
             try
             {
                 switch (metric.Kind)
@@ -102,7 +102,7 @@ internal sealed class ExtendedMonitor : IDisposable
                         break;
                     case "ReadRate": case "WriteRate":
                         var speed = metric.Kind == "ReadRate" ? read : write;
-                        if (speed != null && speed.TryGetValue(metric.Target, out double rate)) value = (float)rate;
+                        if (speed != null && speed.TryGetValue(metric.Target, out double rate)) value = rate;
                         break;
                     case "Active":
                         if (idle != null && idle.TryGetValue(metric.Target, out double percent))
@@ -124,8 +124,12 @@ internal sealed class ExtendedMonitor : IDisposable
     {
         lock (_gate)
         {
+            if (_disposed) return;
             _disposed = true;
+            _lifetime.Cancel();
             _worker.GetAwaiter().GetResult();
+            try { _slowTask?.Wait(500); }
+            catch (AggregateException e) { Debug.WriteLine(e.GetBaseException().Message); }
             _idle.Dispose();
             _read.Dispose();
             _write.Dispose();

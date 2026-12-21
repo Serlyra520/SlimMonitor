@@ -11,6 +11,7 @@ public sealed class FpsCounter : IDisposable
     private static readonly Guid DxgKrnl = new("802ec45a-1e99-4b83-9920-87c98277ba9d");
     private static readonly Guid Dxgi = new("ca11c036-0102-4a2d-a6ad-f03cfed5d3c9");
     private static readonly Guid D3d9 = new("783aca0a-790e-4d7f-8451-aa850511c6b9");
+    private readonly object _lifecycle = new();
     private readonly Dictionary<int, double> _lastApi = new();
     private readonly Dictionary<(int Pid, ulong Chain, bool Kernel), StreamStats> _streams = new();
     private TraceEventSession? _session;
@@ -34,7 +35,7 @@ public sealed class FpsCounter : IDisposable
 
     internal void Update(bool enabled, bool statistics)
     {
-        lock (_streams)
+        lock (_lifecycle)
         {
             if (_disposed) return;
             if (!enabled || _worker?.IsCompleted == true)
@@ -59,31 +60,36 @@ public sealed class FpsCounter : IDisposable
                 }
             }
 
-            GetWindowThreadProcessId(GetForegroundWindow(), out int foreground);
-            StreamStats? best = null, active = null;
-            long now = Environment.TickCount64;
-            foreach (var (key, stream) in _streams)
-            {
-                if (!statistics) stream.Frames = null;
-                if (now - stream.LastArrival > 2500)
-                {
-                    _streams.Remove(key);
-                    if (!key.Kernel && _lastApi.GetValueOrDefault(key.Pid) == stream.Last) _lastApi.Remove(key.Pid);
-                    continue;
-                }
-                if (key.Kernel && _lastApi.ContainsKey(key.Pid)) continue;
-                stream.Sample();
-                if (stream.Fps > (best?.Fps ?? 0)) best = stream;
-                if (key.Pid == foreground && stream.Fps >= 10 && stream.Fps > (active?.Fps ?? 0)) active = stream;
-            }
-            _statistics = statistics;
-            _current = active ?? best;
+            lock (_streams) SelectCurrent(statistics);
         }
+    }
+
+    private void SelectCurrent(bool statistics)
+    {
+        GetWindowThreadProcessId(GetForegroundWindow(), out int foreground);
+        StreamStats? best = null, active = null;
+        long now = Environment.TickCount64;
+        foreach (var (key, stream) in _streams)
+        {
+            if (!statistics) stream.Frames = null;
+            if (now - stream.LastArrival > 2500)
+            {
+                _streams.Remove(key);
+                if (!key.Kernel && _lastApi.GetValueOrDefault(key.Pid) == stream.Last) _lastApi.Remove(key.Pid);
+                continue;
+            }
+            if (key.Kernel && _lastApi.ContainsKey(key.Pid)) continue;
+            stream.Sample();
+            if (stream.Fps > (best?.Fps ?? 0)) best = stream;
+            if (key.Pid == foreground && stream.Fps >= 10 && stream.Fps > (active?.Fps ?? 0)) active = stream;
+        }
+        _statistics = statistics;
+        _current = active ?? best;
     }
 
     private void Start()
     {
-        var session = _session = new TraceEventSession($"SlimMonitor-FPS-{Environment.ProcessId}");
+        var session = _session = new TraceEventSession($"SlimMonitor-FPS-{Environment.ProcessId}-{Guid.NewGuid():N}");
         session.BufferSizeMB = 4;
         var source = session.Source;
         var buffer = new byte[28];
@@ -103,6 +109,7 @@ public sealed class FpsCounter : IDisposable
 
     private void Receive(TraceEventSession session, byte[] buffer, TraceEvent e)
     {
+        if (e.PointerSize is not (4 or 8) || e.Version > 1) return;
         if (e.ProcessID <= 0 || e.ProcessID == Environment.ProcessId) return;
         int id = (int)e.ID;
         bool kernel = id == 184 && e.ProviderGuid == DxgKrnl;
@@ -131,18 +138,24 @@ public sealed class FpsCounter : IDisposable
 
     private void Stop()
     {
+        if (_session == null) return;
         var session = _session;
-        _session = null;
+        lock (_streams)
+        {
+            _session = null;
+            _current = null;
+            _streams.Clear();
+            _lastApi.Clear();
+        }
+        // 回调也要获取 _streams，等待工作线程时不能持有该锁。
+        session.Dispose();
+        _worker?.Wait(1000);
         _worker = null;
-        _current = null;
-        _streams.Clear();
-        _lastApi.Clear();
-        session?.Dispose();
     }
 
     public void Dispose()
     {
-        lock (_streams)
+        lock (_lifecycle)
         {
             _disposed = true;
             Stop();

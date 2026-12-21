@@ -11,13 +11,17 @@ namespace SlimMonitor.src.UI.Helpers
         /// </summary>
         public static void OpenUrl(string url)
         {
+            string installer = Path.Combine(AppContext.BaseDirectory, "resources", "PawnIO_setup.exe");
+            if (!string.Equals(url, installer, StringComparison.OrdinalIgnoreCase) &&
+                !(Uri.TryCreate(url, UriKind.Absolute, out var address) && address.Scheme == Uri.UriSchemeHttps && address.Host.Length != 0))
+                return;
             try
             {
                 Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
             }
             catch (Exception ex)
             {
-                MessageBox.Show("无法打开链接: " + ex.Message);
+                MessageBox.Show(ex.Message, "SlimMonitor", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
     }

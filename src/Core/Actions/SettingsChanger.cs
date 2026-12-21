@@ -15,35 +15,21 @@ namespace SlimMonitor.src.Core.Actions
         /// 使用反射将草稿设置 (Draft) 合并到实时设置 (Live) 中。
         /// 保留在黑名单中定义的仅运行时属性。
         /// </summary>
+        private static readonly PropertyInfo[] Editable = typeof(Settings)
+            .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => p.CanWrite && p.CanRead && p.Name is not (
+                nameof(Settings.LastAutoNetwork) or nameof(Settings.LastAutoDisk) or nameof(Settings.LatestRelease) or
+                nameof(Settings.LastUpdateCheckUtc) or nameof(Settings.ScreenDevice) or nameof(Settings.Position) or
+                nameof(Settings.MaxLimitTipShown) or nameof(Settings.SessionUploadBytes) or nameof(Settings.SessionDownloadBytes)))
+            .ToArray();
+
         public static void Merge(Settings live, Settings draft)
         {
             if (live == null || draft == null) return;
+            draft.Normalize();
 
-            // 不应被草稿覆盖的属性黑名单 (运行时数据)
-            //这些值由后台逻辑自动更新。如果不在黑名单中，当你打开设置窗口时（Draft 状态）它们可能已经发生了变化
-            var runtimeProps = new HashSet<string>
+            foreach (var p in Editable)
             {
-                
-                // 其他运行时状态
-                "LastAutoNetwork", "LastAutoDisk", "LatestRelease", "LastUpdateCheckUtc",
-                "ScreenDevice", "Position", "MaxLimitTipShown",
-                
-                // 流量统计 (累加值)
-                "TotalUpload", "TotalDownload",
-                "SessionUploadBytes", "SessionDownloadBytes",
-                
-                // 时间戳
-                "LastAutoSaveTime", "LastAlertTime"
-            };
-
-            var props = typeof(Settings).GetProperties(BindingFlags.Public | BindingFlags.Instance);
-            foreach (var p in props)
-            {
-                if (!p.CanWrite || !p.CanRead) continue;
-                
-                // 1. 跳过黑名单中的运行时属性
-                if (runtimeProps.Contains(p.Name)) continue;
-                // 从打开窗口到点击应用之间，实时采样可能已确认更高的峰值。
                 if (p.Name.StartsWith("RecordedMax", StringComparison.Ordinal) && p.Name != nameof(Settings.RecordedMaxFps)) continue;
                 if (p.Name == nameof(Settings.ManualLimits))
                 {
@@ -70,8 +56,7 @@ namespace SlimMonitor.src.Core.Actions
                 if (p.Name == "Thresholds")
                 {
                     // 阈值是 Class 类型 (ThresholdsSet)，必须深拷贝
-                    var json = System.Text.Json.JsonSerializer.Serialize(draft.Thresholds);
-                    live.Thresholds = System.Text.Json.JsonSerializer.Deserialize<ThresholdsSet>(json) ?? new ThresholdsSet();
+                    live.Thresholds = draft.Thresholds.Copy();
                     continue;
                 }
                 // 3. 特殊处理字典类型
@@ -97,9 +82,7 @@ namespace SlimMonitor.src.Core.Actions
 
             // ★★★ 1. 深拷贝 Draft 列表，断开引用 ★★★
             // 防止修改 Draft 属性时直接影响 Live 对象
-            var json = System.Text.Json.JsonSerializer.Serialize(workingList);
-            var safeWorkingList = System.Text.Json.JsonSerializer.Deserialize<List<MonitorItemConfig>>(json) 
-                                  ?? new List<MonitorItemConfig>();
+            var safeWorkingList = workingList.Select(item => item.Copy()).ToList();
 
             // 合并逻辑
             var activeKeys = new HashSet<string>(target.MonitorItems.Select(x => x.Key));

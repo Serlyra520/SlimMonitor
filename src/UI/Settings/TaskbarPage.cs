@@ -104,9 +104,9 @@ public class TaskbarPage : GroupedSettingsPage
         };
         btnPick.Location = new Point(UIUtils.S(70), UIUtils.S(1));
         btnPick.Click += (s, e) => {
-            using (Form f = new Form { FormBorderStyle = FormBorderStyle.None, WindowState = FormWindowState.Maximized, TopMost = true, Cursor = Cursors.Cross })
+            using (Form f = new Form { FormBorderStyle = FormBorderStyle.None, TopMost = true, Cursor = Cursors.Cross })
             {
-                var bounds = Screen.FromControl(this).Bounds;
+                var bounds = SystemInformation.VirtualScreen;
                 f.StartPosition = FormStartPosition.Manual;
                 f.Bounds = bounds;
                 f.KeyPreview = true;
@@ -119,12 +119,12 @@ public class TaskbarPage : GroupedSettingsPage
                     string hex = $"#{c.R:X2}{c.G:X2}{c.B:X2}";
                     tbResult.Inner.Text = hex;
                     f.Close();
-                    if (MessageBox.Show(string.Format("{0} {1}?", LanguageManager.T("Menu.ScreenColorPickerTip"), hex), "SlimMonitor", MessageBoxButtons.YesNo) == DialogResult.Yes)
+                    if (MessageBox.Show(f, string.Format("{0} {1}?", LanguageManager.T("Menu.ScreenColorPickerTip"), hex), "SlimMonitor", MessageBoxButtons.YesNo) == DialogResult.Yes)
                     {
                         background.HexValue = hex;
                     }
                 };
-                f.ShowDialog();
+                f.ShowDialog(this);
             }
         };
         Panel toolCtrl = new Panel { Size = new Size(UIUtils.S(96), UIUtils.S(26)) };

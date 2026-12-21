@@ -15,7 +15,7 @@ namespace SlimMonitor
     public class MetricItem
     {
         // [新增] 绑定原始配置对象，实现动态 Label
-        public MonitorItemConfig BoundConfig { get; set; }
+        public MonitorItemConfig? BoundConfig { get; set; }
 
         private string _key = "";
         
@@ -60,7 +60,7 @@ namespace SlimMonitor
         
         public float? Value { get; set; } = null;
         public float DisplayValue { get; set; } = 0f;
-        public string TextValue { get; set; } = null;
+        public string? TextValue { get; set; }
 
         // =============================
         // 缓存字段
@@ -84,14 +84,17 @@ namespace SlimMonitor
         }
 
         // 纵向和横向浮窗使用同一套名称与单位，紧凑格式仅用于任务栏。
-        public string GetFormattedText(bool taskbar)
+        private string? _previousText;
+        private float? _previousRaw;
+        public string GetFormattedText(bool taskbar, string? customUnit = null, bool requireValue = false)
         {
-            if (TextValue == null && (Key is "CPU.Temp" or "FPS") &&
+            if (TextValue == null && (requireValue || Key is "CPU.Temp" or "FPS" or "CPU.Load" or "CPU.Pump" or "CPU.Fan" or "GPU.Fan" or "CASE.Fan" or "MOBO.Temp" or "DISK.Temp" || BoundConfig?.Source != null) &&
                 (!Value.HasValue || !float.IsFinite(Value.Value) || Key == "CPU.Temp" && Value <= 0))
             {
                 CachedPercent = 0;
                 CachedColorState = MetricUtils.STATE_SAFE;
                 _formatted = "";
+                _previousRaw = null;
                 return "—";
             }
 
@@ -102,10 +105,13 @@ namespace SlimMonitor
                  cfg = Settings.Load().MonitorItems.FirstOrDefault(x => x.Key == Key);
             }
             
-            string? userFormat = taskbar ? cfg?.UnitTaskbar : cfg?.UnitPanel;
+            string? userFormat = customUnit ?? (taskbar ? cfg?.UnitTaskbar : cfg?.UnitPanel);
 
             if (cfg?.Source is { } source)
             {
+                if (_formatted.Length > 0 && _previousRaw == Value && _unitFormat == userFormat) return _formatted;
+                _previousRaw = Value;
+                _unitFormat = userFormat;
                 CachedColorState = MetricUtils.STATE_SAFE;
                 CachedPercent = 0;
                 if (!Value.HasValue || !float.IsFinite(Value.Value)) return "—";
@@ -115,25 +121,19 @@ namespace SlimMonitor
                 if (source.Kind is "Temperature" or "Load" or "ProcessCpu" or "ProcessGpu" or "Used" or "CommitLoad")
                     CachedColorState = MetricUtils.GetState(source.Kind == "Temperature" ? "CPU.Temp" : "CPU.Load", raw);
                 if (source.Kind == "Health") CachedColorState = raw switch { 1 => 1, 2 => 2, _ => 0 };
-                return source.Format(raw, userFormat);
+                return _formatted = source.Format(raw, userFormat);
             }
 
            if (TextValue != null) 
             {
-                // [Optimization] 统一使用 MetricUtils 处理单位逻辑
+                if (_formatted.Length != 0 && _previousText == TextValue && _unitFormat == userFormat && _taskbar == taskbar)
+                    return _formatted;
+                _previousText = TextValue;
+                _unitFormat = userFormat;
+                _taskbar = taskbar;
                 var ctx = taskbar ? MetricUtils.UnitContext.Taskbar : MetricUtils.UnitContext.Panel;
-                string defUnit = MetricUtils.GetUnitStr(Key, null, ctx);
-
-                // 2. 确定最终单位 (自动处理：用户设为Null时用默认，否则用自定义)
-                string finalUnit = MetricUtils.GetDisplayUnit(Key, defUnit, userFormat);
-
-                // 3. 智能拼接：如果文本里还没包含这个单位，就拼上去
-                if (!string.IsNullOrEmpty(finalUnit) && !TextValue.EndsWith(finalUnit))
-                {
-                    return TextValue + finalUnit;
-                }
-
-                return TextValue;
+                string suffix = MetricUtils.GetDisplayUnit(Key, MetricUtils.GetUnitStr(Key, null, ctx), userFormat);
+                return _formatted = TextValue.EndsWith(suffix, StringComparison.Ordinal) ? TextValue : TextValue + suffix;
             }
 
             // 4. Numeric Value Processing (Hardware items)
@@ -156,7 +156,7 @@ namespace SlimMonitor
                 _cachedDisplayValue = DisplayValue;
                 var context = taskbar ? MetricUtils.UnitContext.Taskbar : MetricUtils.UnitContext.Panel;
                 string number = MetricUtils.GetValueStr(Key, DisplayValue, taskbar && string.IsNullOrEmpty(userFormat), userFormat);
-                string unit = MetricUtils.GetUnitStr(Key, DisplayValue, context);
+                string unit = MetricUtils.GetUnitStr(Key, DisplayValue, context, userFormat);
                 _formatted = number + MetricUtils.GetDisplayUnit(Key, unit, userFormat);
                 CachedColorState = MetricUtils.GetState(Key, DisplayValue);
                 CachedPercent = MetricUtils.GetProgressValue(Key, DisplayValue);

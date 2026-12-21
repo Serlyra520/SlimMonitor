@@ -7,6 +7,8 @@ internal sealed class WindowsCounters(string path) : IDisposable
 {
     private IntPtr _query, _counter;
     private long _retry;
+    private IntPtr _buffer;
+    private uint _capacity;
     private const uint MoreData = 0x800007D2, DoubleFormat = 0x200;
 
     public Dictionary<string, double>? Read()
@@ -21,28 +23,30 @@ internal sealed class WindowsCounters(string path) : IDisposable
                 _retry = Environment.TickCount64 + 30000;
                 return null;
             }
-            PdhCollectQueryData(_query);
+            if (PdhCollectQueryData(_query) != 0) Backoff();
             return null;
         }
-        if (PdhCollectQueryData(_query) != 0) return null;
+        if (PdhCollectQueryData(_query) != 0) { Backoff(); return null; }
         uint bytes = 0;
         if (PdhGetFormattedCounterArray(_counter, DoubleFormat, ref bytes, out _, IntPtr.Zero) != MoreData)
             return null;
-        var buffer = Marshal.AllocHGlobal(checked((int)bytes));
-        try
+        if (bytes > _capacity)
         {
-            if (PdhGetFormattedCounterArray(_counter, DoubleFormat, ref bytes, out uint count, buffer) != 0)
-                return null;
-            var result = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-            for (int i = 0; i < count; i++)
-            {
-                var row = Marshal.PtrToStructure<CounterRow>(buffer + i * Marshal.SizeOf<CounterRow>());
-                if (row.Status <= 1 && Marshal.PtrToStringUni(row.Name) is string name && double.IsFinite(row.Value))
-                    result[name] = row.Value;
-            }
-            return result;
+            _buffer = Marshal.ReAllocHGlobal(_buffer, checked((nint)bytes));
+            _capacity = bytes;
         }
-        finally { Marshal.FreeHGlobal(buffer); }
+        var buffer = _buffer;
+        if (PdhGetFormattedCounterArray(_counter, DoubleFormat, ref bytes, out uint count, buffer) != 0)
+            return null;
+        var result = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < count; i++)
+        {
+            var row = Marshal.PtrToStructure<CounterRow>(buffer + i * Marshal.SizeOf<CounterRow>());
+            if (row.Status <= 1 && Marshal.PtrToStringUni(row.Name) is string name && double.IsFinite(row.Value))
+                result[name] = row.Value;
+        }
+        return result;
+
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -53,9 +57,17 @@ internal sealed class WindowsCounters(string path) : IDisposable
     [DllImport("pdh.dll", CharSet = CharSet.Unicode)] internal static extern uint PdhGetFormattedCounterArray(IntPtr counter, uint format, ref uint bytes, out uint count, IntPtr buffer);
     [DllImport("pdh.dll")] internal static extern uint PdhCloseQuery(IntPtr query);
 
+    private void Backoff()
+    {
+        Dispose();
+        _retry = Environment.TickCount64 + 30000;
+    }
+
     public void Dispose()
     {
         if (_query != IntPtr.Zero) PdhCloseQuery(_query);
-        _query = _counter = IntPtr.Zero;
+        if (_buffer != IntPtr.Zero) Marshal.FreeHGlobal(_buffer);
+        _capacity = 0;
+        _query = _counter = _buffer = IntPtr.Zero;
     }
 }

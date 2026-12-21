@@ -25,6 +25,8 @@ namespace SlimMonitor
         protected override bool ShowWithoutActivation => true;
 
         private Point _dragOffset;
+        private readonly CancellationTokenSource _lifetime = new();
+        private bool _rebuildTaskbar;
         private readonly System.Windows.Forms.Timer _updates = new();
         private readonly OverlayHotkey _hotkey = new();
         internal bool TryHotkey(Keys keys) => _hotkey.TrySet(Handle, keys);
@@ -74,7 +76,7 @@ namespace SlimMonitor
         
         // 供外部调用
         public void OpenTaskManager() => _bizHelper.OpenTaskManager();
-        public void OpenSettings() => _bizHelper.OpenSettings();
+        public void OpenSettings(string? page = null) => _bizHelper.OpenSettings(page);
         public void OpenTrafficHistory() => _bizHelper.OpenTrafficHistory();
 
         // ==== 任务栏显示 ====
@@ -132,7 +134,7 @@ namespace SlimMonitor
             // 1. 初始化业务
             // ★★★ Fix: 初始化全局 DPI 缩放系数，防止未打开设置面板时弹窗排版异常 ★★★
             UIUtils.ScaleFactor = this.DeviceDpi / 96f;
-            src.UI.Controls.UIFonts.ScreenFactor = AdaptiveAppearance.TextFactor(Screen.FromPoint(Cursor.Position).WorkingArea, UIUtils.ScaleFactor);
+            src.UI.Controls.UIFonts.ScreenFactor = AdaptiveAppearance.TextFactor(Screen.FromPoint(_cfg.Position).WorkingArea, UIUtils.ScaleFactor);
 
             TrafficLogger.Load();
 
@@ -146,6 +148,7 @@ namespace SlimMonitor
             
             //资源管理器重启监听
             _wmTaskbarCreated = MainFormWinHelper.RegisterTaskbarCreatedMessage();
+            if (IsHandleCreated) MainFormWinHelper.AllowTaskbarMessage(Handle, _wmTaskbarCreated);
 
             // ★★★ 关键修复：补全 SetStyle 调用，开启透明支持 ★★★
             // 原始代码中这里调用了 SetStyle(ControlStyles.SupportsTransparentBackColor, true);
@@ -163,6 +166,8 @@ namespace SlimMonitor
             _displayTimer.Tick += (_, _) =>
             {
                 _displayTimer.Stop();
+                if (_rebuildTaskbar && _cfg.ShowTaskbar) { ToggleTaskbar(false); ToggleTaskbar(true); }
+                _rebuildTaskbar = false;
                 _bizHelper.RestorePos();
                 _ui?.DisplayChanged();
                 RefreshTopMost(true);
@@ -191,12 +196,17 @@ namespace SlimMonitor
                 ScheduleUpdates();
                 return;
             }
-            var tag = await ReleaseUpdates.CheckAsync(_cfg);
-            if (IsDisposed || !_cfg.CheckUpdates) return;
-            _updates.Interval = 24 * 60 * 60 * 1000;
-            _updates.Start();
-            if (tag != null && ReleaseUpdates.Available(_cfg) != null)
-                _bizHelper.NotifyUpdate(tag);
+            try
+            {
+                var result = await ReleaseUpdates.CheckAsync(_lifetime.Token);
+                if (IsDisposed || !_cfg.CheckUpdates || _lifetime.IsCancellationRequested) return;
+                _updates.Interval = 24 * 60 * 60 * 1000;
+                _updates.Start();
+                if (result.Tag is not string tag) return;
+                ReleaseUpdates.Remember(_cfg, tag);
+                if (ReleaseUpdates.Available(_cfg) != null) _bizHelper.NotifyUpdate(tag);
+            }
+            catch (Exception ex) { DiagnosticsLog.Write("UpdateCheck", ex); }
         }
 
         private void BindEvents()
@@ -248,6 +258,7 @@ namespace SlimMonitor
             HandleCreated += (_, _) =>
             {
                 _winHelper.RefreshTopMost(_cfg.TopMost, forceReinsert: true);
+                MainFormWinHelper.AllowTaskbarMessage(Handle, _wmTaskbarCreated);
                 if (_started) RegisterOverlayHotkey();
             };
             HandleDestroyed += (_, _) => _hotkey.Release();
@@ -294,32 +305,14 @@ namespace SlimMonitor
                 }
                 return;
             }
-            if (m.Msg == _wmTaskbarCreated && _wmTaskbarCreated != 0)
-            {
-                // [Fix] Explorer 重启后，子窗口 TaskbarForm 会被销毁或失效。
-                // 必须由主窗口感知并重建 TaskbarForm，才能恢复显示。
-                if (_cfg.ShowTaskbar)
-                {
-                    // 延迟执行，确保 Explorer 初始化基本完成，同时避免阻塞消息泵
-                    this.BeginInvoke(new Action(async () =>
-                    {
-                        try 
-                        {
-                            await Task.Delay(3000); // 等待3秒让Explorer缓口气
-                            if (IsDisposed || !_cfg.ShowTaskbar) return;
-                            ToggleTaskbar(false);   // 彻底销毁旧实例
-                            ToggleTaskbar(true);    // 创建新实例(新实例自带重试机制)
-                        }
-                        catch { }
-                    }));
-                }
-            }
+            if (_wmTaskbarCreated != 0 && m.Msg == _wmTaskbarCreated) _rebuildTaskbar = true;
 
             const int WM_POWERBROADCAST = 0x0218, PBT_APMRESUMEAUTOMATIC = 18;
             if (m.Msg == WM_DISPLAYCHANGE || (m.Msg == _wmTaskbarCreated && _wmTaskbarCreated != 0) ||
                 (m.Msg == WM_POWERBROADCAST && m.WParam == PBT_APMRESUMEAUTOMATIC))
             {
                 _displayTimer.Stop();
+                _displayTimer.Interval = _rebuildTaskbar ? 3000 : 600;
                 _displayTimer.Start();
             }
 
@@ -337,7 +330,9 @@ namespace SlimMonitor
         protected override void OnDpiChanged(DpiChangedEventArgs e)
         {
             base.OnDpiChanged(e);
-            _ui?.ApplyTheme(_cfg.Skin);
+            UIUtils.ScaleFactor = e.DeviceDpiNew / 96f;
+            src.UI.Controls.UIFonts.ScreenFactor = AdaptiveAppearance.TextFactor(Screen.FromControl(this).WorkingArea, UIUtils.ScaleFactor);
+            _ui?.ApplyTheme(_cfg.Skin, retainData: true);
             _winHelper.ApplyRoundedCorners();
             this.Invalidate();
         }
@@ -345,7 +340,20 @@ namespace SlimMonitor
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
+            StartOverlay();
+        }
+
+        internal void StartHidden()
+        {
+            _ = Handle;
+            StartOverlay();
+        }
+
+        private void StartOverlay()
+        {
+            if (_started) return;
             _started = true;
+            if (_cfg.AutoStart && !Settings.GlobalBlockSave) BeginInvoke(VerifyAutoStart);
             ScheduleUpdates();
             RegisterOverlayHotkey();
             
@@ -369,8 +377,20 @@ namespace SlimMonitor
 
         }
 
+        private async void VerifyAutoStart()
+        {
+            if (Environment.ProcessPath is not string path || !_cfg.AutoStart) return;
+            try
+            {
+                bool enabled = await Task.Run(() => AutoStart.RestoreInstalled(path));
+                if (!enabled && !IsDisposed && _cfg.AutoStart) { _cfg.AutoStart = false; _cfg.Save(); }
+            }
+            catch (Exception ex) { DiagnosticsLog.Write("Startup", ex); }
+        }
+
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            _lifetime.Cancel();
             _displayTimer.Dispose();
             _updates.Dispose();
             _cfg.Save();

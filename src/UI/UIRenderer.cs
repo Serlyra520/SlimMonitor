@@ -12,15 +12,9 @@ namespace SlimMonitor
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
-            // 1. 绘制背景
-            // ★★★ [核心修复] 扩大绘制区域，解决左侧和上侧漏黑边的问题 ★★★
-            // 原理：从 (-5, -5) 开始画，确保绝对覆盖掉 (0,0) 处的物理像素死角。
-            // 多余的部分会被系统自动裁剪，不会有副作用。
-            g.FillRectangle(UIUtils.GetBrush(t.Color.Background), 
-                new Rectangle(-5, -5, (int)g.VisibleClipBounds.Width + 10, (int)g.VisibleClipBounds.Height + 10));
-
-            // 2. 绘制主标题
-            if (t.Layout.ShowTitle) DrawMainTitle(g, t);
+            g.FillRectangle(UIUtils.GetBrush(t.Color.Background), g.VisibleClipBounds);
+            if (t.Layout.ShowTitle) DrawMainTitle(g, t, groups.Count == 0 ? t.Layout.Width :
+                Math.Max(t.Layout.Width, groups.Max(gr => gr.Bounds.Right) + t.Layout.Padding));
 
             // 3. 绘制各分组
             foreach (var gr in groups)
@@ -43,7 +37,7 @@ namespace SlimMonitor
             }
         }
 
-        private static void DrawMainTitle(Graphics g, Theme t)
+        private static void DrawMainTitle(Graphics g, Theme t, int width)
         {
             string title = LanguageManager.T("Title");
             if (string.IsNullOrEmpty(title) || title == "Title") return;
@@ -54,11 +48,11 @@ namespace SlimMonitor
             // ★★★ [优化] 标题下方的微调间距也要随 DPI 缩放 ★★★
             int titlePadding = (int)(4 * t.Layout.LayoutScale);
             
-            var titleRect = new Rectangle(t.Layout.Padding, t.Layout.Padding, t.Layout.Width - t.Layout.Padding * 2, titleH + titlePadding);
+            var titleRect = new Rectangle(t.Layout.Padding, t.Layout.Padding, width - t.Layout.Padding * 2, titleH + titlePadding);
 
             TextRenderer.DrawText(g, title, t.FontTitle, titleRect,
                 ThemeManager.ParseColor(t.Color.TextTitle),
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
         }
 
         private static void DrawGroupBackground(Graphics g, GroupLayoutInfo gr, Theme t)
@@ -89,7 +83,7 @@ namespace SlimMonitor
 
             TextRenderer.DrawText(g, label, t.FontGroup, rectTitle,
                 ThemeManager.ParseColor(t.Color.TextGroup),
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
         }
 
         /// <summary>
@@ -130,7 +124,7 @@ namespace SlimMonitor
             
             TextRenderer.DrawText(g, label, t.FontItem, it.LabelRect,
                 ThemeManager.ParseColor(t.Color.TextPrimary),
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.NoPadding);
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
 
             // Value (居中底部)
             string valText = it.GetFormattedText(false);
@@ -138,7 +132,7 @@ namespace SlimMonitor
 
             TextRenderer.DrawText(g, valText, t.FontValue, it.ValueRect,
                 valColor,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.Bottom | TextFormatFlags.NoPadding);
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.Bottom | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
         }
 
         // [新增] 绘制纯文本项方法
@@ -150,7 +144,7 @@ namespace SlimMonitor
             string label = string.IsNullOrEmpty(it.Label) ? it.Key : it.Label;
             TextRenderer.DrawText(g, label, t.FontItem, it.LabelRect,
                 ThemeManager.ParseColor(t.Color.TextPrimary),
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
 
             // 2. 绘制右侧数值 (192.168.x.x)
             // ★★★ 修复：直接使用布局计算好的 ValueRect (已修正为全宽) ★★★
@@ -161,7 +155,7 @@ namespace SlimMonitor
             Color valColor = it.GetTextColor(t);
             TextRenderer.DrawText(g, text, t.FontItem, it.ValueRect,
                 valColor, 
-                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
 
             // ★★★ 修复：补充分割线 (最后一行不画) ★★★
             if (!isLast)

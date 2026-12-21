@@ -110,11 +110,25 @@ public sealed class MonitorPage : SettingsPageBase
             if (e.ColumnIndex == ShowItem) Toggle(e.RowIndex);
             if (e.ColumnIndex is Up or Down) MoveRow(e.RowIndex, e.ColumnIndex == Up ? -1 : 1);
         };
+        var remove = new ContextMenuStrip();
+        remove.Items.Add(LanguageManager.T("Editor.RemoveMetric"), null, (_, _) => RemoveSelected());
+        _grid.CellMouseDown += (_, e) =>
+        {
+            if (e.Button != MouseButtons.Right || e.RowIndex < 0 || _rows[e.RowIndex].Item?.IsExtension != true) return;
+            _grid.CurrentCell = _grid[Metric, e.RowIndex];
+            remove.Show(Cursor.Position);
+        };
+        _grid.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Delete && !_grid.IsCurrentCellInEditMode) { RemoveSelected(); e.Handled = true; }
+        };
+        Disposed += (_, _) => remove.Dispose();
         _grid.CellPainting += PaintCell;
         _grid.CellToolTipTextNeeded += (_, e) =>
         {
             if (e.RowIndex < 0 || e.RowIndex >= _rows.Count || e.ColumnIndex is < Metric or > Unit) return;
             string text = _grid[e.ColumnIndex, e.RowIndex].Value?.ToString() ?? "";
+            if (text == " ") { e.ToolTipText = LanguageManager.T("Editor.HiddenValue"); return; }
             if (TextRenderer.MeasureText(text, UIFonts.For(text)).Width > _grid.Columns[e.ColumnIndex].Width - S(28))
                 e.ToolTipText = text;
         };
@@ -131,9 +145,12 @@ public sealed class MonitorPage : SettingsPageBase
         Controls.AddRange([_grid, _hint, tabs]);
     }
 
+    private string? _language;
+
     public override void OnShow()
     {
-        if (_itemCount != Config.MonitorItems.Count) SwitchTab(_taskbar, true);
+        if (_itemCount != Config.MonitorItems.Count || _language != LanguageManager.CurrentLang) SwitchTab(_taskbar, true);
+        _language = LanguageManager.CurrentLang;
     }
 
     public override void Save() => _grid.EndEdit();
@@ -145,6 +162,22 @@ public sealed class MonitorPage : SettingsPageBase
             var item = source.AddTo(Config.MonitorItems);
             if (_taskbar) item.VisibleInTaskbar = true;
             else item.VisibleInPanel = true;
+        }
+        UpdateRows();
+    }
+
+    private void RemoveSelected()
+    {
+        if (_grid.CurrentCell is not { RowIndex: >= 0 } cell || _rows[cell.RowIndex].Item is not { IsExtension: true } item) return;
+        if (MessageBox.Show(this, string.Format(LanguageManager.T("Editor.ConfirmRemove"), item.DefaultLabel),
+            LanguageManager.T("Editor.RemoveMetric"), MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+            MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        Save();
+        Config.MonitorItems.Remove(item);
+        foreach (var layout in Config.CanvasPresets.Values.Append(Config.DefaultCanvas))
+        {
+            layout.Items.RemoveAll(layer => layer.Key == item.Key);
+            if (layout.Items.Count == 0) layout.Items.Add(new CanvasMetric { Key = "CPU.Load", Bounds = new Rectangle(0, 0, 100, 32) });
         }
         UpdateRows();
     }

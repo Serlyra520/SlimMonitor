@@ -42,7 +42,9 @@ internal sealed class ThemePreviewControl : Panel
             {
                 MetricType.Temperature => 47, MetricType.Frequency => 3600,
                 MetricType.DataSpeed => item.Key.EndsWith("Up") || item.Key.EndsWith("Write") ? 384000 : 12300000,
-                MetricType.RPM => 1250, MetricType.FPS => 120, _ => item.Key == "GPU.Load" ? 28 : 42
+                MetricType.RPM => 1250, MetricType.FPS => 120,
+                MetricType.Power => item.Key == "GPU.Power" ? 168 : 46, MetricType.Voltage => item.Key == "CPU.Voltage" ? 1.16f : 12.4f,
+                MetricType.Current => 2.4f, MetricType.DataSize => 1342177280f, _ => item.Key == "GPU.Load" ? 28 : 42
             };
             var metric = new MetricItem { Key = item.Key, Label = item.DefaultLabel,
                 BoundConfig = item, Value = value, DisplayValue = value };

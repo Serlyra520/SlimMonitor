@@ -63,7 +63,7 @@ namespace SlimMonitor.src.UI.SettingsPage
 
             // Immediate binding
             input.Inner.TextChanged += (s, e) => {
-                if (double.TryParse(input.Inner.Text, out double val))
+                if (LiteNumberInput.TryNumber(input.Inner.Text, out double val))
                     set(val);
             };
             page.RegisterRefresh(() => input.Inner.Text = get().ToString());
@@ -81,7 +81,13 @@ namespace SlimMonitor.src.UI.SettingsPage
             input.Input.Padding = UIUtils.S(new Padding(0, 5, 0, 1));
 
             // Immediate binding
-            input.Input.Inner.TextChanged += (s, e) => set(input.HexValue);
+            input.Input.Inner.TextChanged += (_, _) =>
+            {
+                var hex = input.HexValue;
+                if (hex.Length == 7 && hex[0] == '#' && hex.AsSpan(1).IndexOfAnyExcept("0123456789abcdefABCDEF") < 0)
+                    set(hex);
+            };
+            input.Input.Inner.Leave += (_, _) => input.HexValue = get();
             page.RegisterRefresh(() => input.HexValue = get());
             
             group.AddItem(new LiteSettingsItem(LanguageManager.T(titleKey), input));
@@ -172,7 +178,7 @@ namespace SlimMonitor.src.UI.SettingsPage
         {
             cmb.Inner.DropDown += (s, e) =>
             {
-                var box = (ComboBox)s;
+                var box = cmb.Inner;
                 int maxWidth = box.Width;
                 int scrollBarWidth = SystemInformation.VerticalScrollBarWidth;
 
@@ -182,7 +188,7 @@ namespace SlimMonitor.src.UI.SettingsPage
                     int w = TextRenderer.MeasureText(item.ToString(), box.Font).Width + scrollBarWidth + 10;
                     if (w > maxWidth) maxWidth = w;
                 }
-                box.DropDownWidth = maxWidth;
+                box.DropDownWidth = Math.Min(maxWidth, Screen.FromControl(box).WorkingArea.Width);
             };
         }
 

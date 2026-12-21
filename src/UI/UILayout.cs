@@ -71,13 +71,12 @@ namespace SlimMonitor
             int barH = (int)Math.Round(Math.Clamp(barHeight, 0, 8) * s);
             int barBotGap = (int)(3 * s);      // 原本是 3
 
-            // ★★★ [视觉补偿] x 减去 1px ★★★
-            // 修复“左边距比右边宽”的视觉问题（平衡 GDI+ 文本左侧留白）
-            int x = offset + _t.Layout.Padding - 1;
+            int x = offset + _t.Layout.Padding;
 
             int y = _t.Layout.Padding;
             int w = _t.Layout.Width - _t.Layout.Padding * 2;
-            int rowH = _t.Layout.RowHeight;
+            int rowH = Math.Max(_t.FontItem.Height + _t.FontValue.Height, _t.Layout.RowHeight);
+            var buffer2Col = new List<MetricItem>(2);
 
             // 1. 主标题占位
             string title = LanguageManager.T("Title");
@@ -125,8 +124,8 @@ namespace SlimMonitor
 
                 // 2. 混合布局算法 (支持 TextOnly / TwoColumn / StandardBar 混排)
                 // -------------------------------------------------------------
-                List<MetricItem> buffer2Col = new List<MetricItem>();
-                int listRowH = (int)(rowH * 0.8); // 纯文本行高
+                buffer2Col.Clear();
+                int listRowH = Math.Max(Math.Max(_t.FontItem.Height, _t.FontValue.Height), (int)Math.Round(rowH * .8)); // 纯文本行高
 
                 // 辅助函数：清空双列缓冲区
                 void FlushBuffer()
@@ -135,9 +134,8 @@ namespace SlimMonitor
 
                     // 计算双列高度 (取标准行高)
                     int twoLineH = rowH;
-                    int colWidth = w / 2;
+                    int colWidth = buffer2Col.Count == 1 ? w : w / 2;
 
-                    // 如果只有1个，也占一半还是全宽？为了对齐，占一半比较合理，或者左对齐
                     for (int i = 0; i < buffer2Col.Count; i++)
                     {
                         var it = buffer2Col[i];
@@ -208,8 +206,7 @@ namespace SlimMonitor
 
                 // [Fix] 移除最后一个条目多加的 ItemGap (仅针对非 Dashboard 组)
                 // 恢复 1.2.4 版本的紧凑布局： Padding - Items... - Padding
-                // 注意：双列模式(isTwoColumnGroup) 1.2.4 原本就保留了 Gap，这里也不移除
-                if (!isDashboard && !isTwoColumnGroup && contentHeight > 0)
+                if (!isDashboard && contentHeight > 0)
                 {
                     contentHeight -= _t.Layout.ItemGap;
                 }

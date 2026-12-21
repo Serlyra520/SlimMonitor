@@ -35,7 +35,7 @@ namespace SlimMonitor.src.SystemServices
             if (hw.HardwareType == HardwareType.GpuAmd)
             {
                 // 通用名 "AMD Radeon(TM) Graphics" 通常是核显 -> 优先级 2
-                if (name.Equals("AMD Radeon(TM) Graphics", StringComparison.OrdinalIgnoreCase)) return 2;
+                if (IsIntegratedRadeon(name)) return 2;
                 // 其他具体型号 (如 RX 7900 XTX) 视为独显 -> 优先级 0
                 return 0;
             }
@@ -73,27 +73,17 @@ namespace SlimMonitor.src.SystemServices
             
             // 独显特征：通常带有 A/B/Pro 系列号 (如 A770, B580, Pro A40)
             // 核显特征：通常叫 "Intel Arc Graphics" 或 "Intel Arc 140V" (无系列前缀)
-            // 简单启发式：检查是否包含 " A", " B", " Pro" (注意空格)
-            return Has(name, " A") || Has(name, " B") || Has(name, " Pro");
+            return name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Any(token =>
+                token.Length >= 3 && char.ToUpperInvariant(token[0]) is 'A' or 'B' && char.IsAsciiDigit(token[1]) && char.IsAsciiDigit(token[2]));
         }
 
-        /// <summary>
-        /// 判断是否应该使用共享内存 (Shared Memory)
-        /// </summary>
-        public static bool ShouldUseSharedMemory(IHardware hw)
-        {
-            // 只有 Intel 核显才优先使用共享内存
-            // Intel 独显 (Arc A/B/Pro) 和其他厂商 (Nvidia/AMD) 都使用专用显存 (Dedicated)
-            if (hw.HardwareType == HardwareType.GpuIntel)
-            {
-                // 如果是 Discrete Arc，则不使用 Shared (即使用 Dedicated)
-                if (IsDiscreteArc(hw.Name)) return false;
-                
-                // 否则是 Integrated (UHD/Iris/Arc Integrated)，使用 Shared
-                return true;
-            }
-            
-            return false;
-        }
+        internal static bool IsIntegratedRadeon(string name) => Has(name, "Radeon") &&
+            !Has(name, " RX ") && (Has(name, "Radeon(TM) Graphics") || Has(name, "Radeon Graphics") ||
+                name.Split(' ').Any(t => t.Length == 4 && t.EndsWith("M", StringComparison.OrdinalIgnoreCase) &&
+                    int.TryParse(t.AsSpan(0, 3), out _)));
+
+        public static bool ShouldUseSharedMemory(IHardware hw) =>
+            hw.HardwareType == HardwareType.GpuIntel && !IsDiscreteArc(hw.Name) ||
+            hw.HardwareType == HardwareType.GpuAmd && IsIntegratedRadeon(hw.Name);
     }
 }

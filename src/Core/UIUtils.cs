@@ -25,6 +25,7 @@ namespace SlimMonitor.src.Core
             lock (_poolLock)
             {
                 if (_stringPool.TryGetValue(str, out var pooled)) return pooled;
+                if (_stringPool.Count >= 4096 || str.Length > 256) return str;
                 _stringPool[str] = str;
                 return str;
             }
@@ -57,7 +58,7 @@ namespace SlimMonitor.src.Core
             }
         }
 
-        public static int S(int px) => (int)(px * ScaleFactor);
+        public static int S(int px) => (int)Math.Round(px * ScaleFactor);
         public static float S(float px) => px * ScaleFactor;
         public static Size S(Size size) => new Size(S(size.Width), S(size.Height));
         public static Padding S(Padding p) => new Padding(S(p.Left), S(p.Top), S(p.Right), S(p.Bottom));
@@ -65,98 +66,59 @@ namespace SlimMonitor.src.Core
         // ============================================================
         // 3. GDI+ Resource Cache (Brushes & Fonts)
         // ============================================================
-        private static readonly Dictionary<string, SolidBrush> _brushCache = new(16);
-        private static readonly Dictionary<(int, float), Pen> _penCache = new(16);
-        private static readonly Dictionary<(string, float, bool), Font> _fontCache = new(16);
-        private static readonly object _brushLock = new object();
-        private const int MAX_BRUSH_CACHE = 32;
-
-        public static Pen GetPen(Color color, float width = 1.0f)
+        // 界面线程借用绘图对象。跨帧持有字体的控件应自行克隆。
+        private sealed class PaintCache<TKey, TValue>(int limit, Func<TKey, TValue> create)
+            where TKey : notnull where TValue : IDisposable
         {
-            var key = (color.ToArgb(), width);
-            lock (_brushLock)
+            private readonly Dictionary<TKey, (TValue Value, long Stamp)> _items = new();
+            private long _stamp;
+            internal TValue Get(TKey key)
             {
-                if (!_penCache.TryGetValue(key, out var pen))
+                if (_items.TryGetValue(key, out var entry))
                 {
-                    if (_penCache.Count >= MAX_BRUSH_CACHE)
-                    {
-                        foreach (var p in _penCache.Values) p.Dispose();
-                        _penCache.Clear();
-                    }
-                    pen = new Pen(color, width);
-                    _penCache[key] = pen;
+                    _items[key] = (entry.Value, ++_stamp);
+                    return entry.Value;
                 }
-                return pen;
+                if (_items.Count >= limit)
+                {
+                    var oldest = _items.MinBy(item => item.Value.Stamp);
+                    _items.Remove(oldest.Key);
+                    oldest.Value.Value.Dispose();
+                }
+                var value = create(key);
+                _items.Add(key, (value, ++_stamp));
+                return value;
+            }
+            internal void Clear()
+            {
+                foreach (var item in _items.Values) item.Value.Dispose();
+                _items.Clear();
             }
         }
 
-        public static SolidBrush GetBrush(string color)
+        private static readonly PaintCache<int, SolidBrush> BrushesByColor = new(64, argb => new SolidBrush(Color.FromArgb(argb)));
+        private static readonly PaintCache<(int Color, float Width), Pen> PensByColor =
+            new(32, key => new Pen(Color.FromArgb(key.Color), key.Width));
+        private static readonly PaintCache<(string Family, float Size, bool Bold), Font> Fonts = new(128, key =>
         {
-            if (string.IsNullOrEmpty(color)) return (SolidBrush)Brushes.Transparent;
+            var style = key.Bold ? FontStyle.Bold : FontStyle.Regular;
+            try { return new Font(key.Family, key.Size, style); }
+            catch (ArgumentException) { return new Font(SystemFonts.DefaultFont.FontFamily, key.Size, style); }
+        });
 
-            lock (_brushLock)
-            {
-                if (!_brushCache.TryGetValue(color, out var br))
-                {
-                    // Cache eviction policy
-                    if (_brushCache.Count >= MAX_BRUSH_CACHE)
-                    {
-                        var keysToRemove = _brushCache.Keys.Take(_brushCache.Count / 2).ToList();
-                        foreach (var k in keysToRemove)
-                        {
-                            if (_brushCache.TryGetValue(k, out var oldBrush))
-                            {
-                                oldBrush.Dispose();
-                                _brushCache.Remove(k);
-                            }
-                        }
-                    }
-
-                    br = new SolidBrush(ThemeManager.ParseColor(color));
-                    _brushCache[color] = br;
-                }
-                return br;
-            }
-        }
-
-        public static Font GetFont(string familyName, float size, bool bold)
-        {
-            var key = (familyName, size, bold);
-            lock (_brushLock)
-            {
-                if (!_fontCache.TryGetValue(key, out var font))
-                {
-                    try 
-                    {
-                        var style = bold ? FontStyle.Bold : FontStyle.Regular;
-                        font = new Font(familyName, size, style);
-                    }
-                    catch
-                    {
-                        font = new Font(SystemFonts.DefaultFont.FontFamily, size, bold ? FontStyle.Bold : FontStyle.Regular);
-                    }
-                    _fontCache[key] = font;
-                }
-                return font;
-            }
-        }
+        public static Font GetFont(string familyName, float size, bool bold) =>
+            Fonts.Get((familyName, MathF.Round(Theme.SafeSize(size) * 4) / 4, bold));
+        public static Pen GetPen(Color color, float width = 1) => PensByColor.Get((color.ToArgb(), width));
+        public static SolidBrush GetBrush(string color) => GetBrush(ThemeManager.ParseColor(color));
+        public static SolidBrush GetBrush(Color color) => BrushesByColor.Get(color.ToArgb());
 
         public static void ClearBrushCache()
         {
-            lock (_brushLock)
-            {
-                foreach (var b in _brushCache.Values) b.Dispose();
-                _brushCache.Clear();
-
-                foreach (var p in _penCache.Values) p.Dispose();
-                _penCache.Clear();
-                
-                foreach (var f in _fontCache.Values) f.Dispose();
-                _fontCache.Clear();
-            }
+            BrushesByColor.Clear();
+            PensByColor.Clear();
+            Fonts.Clear();
         }
 
-        // ============================================================
         // 4. Theme Helpers
         // ============================================================
 
@@ -228,10 +190,7 @@ namespace SlimMonitor.src.Core
                 if (bar.Width > 0 && bar.Height > 0)
                 {
                     using (var fgPath = RoundRect(bar, bar.Height / 2))
-                    using (var brush = new SolidBrush(barColor))
-                    {
-                        g.FillPath(brush, fgPath);
-                    }
+                    g.FillPath(GetBrush(barColor), fgPath);
                 }
             }
         }

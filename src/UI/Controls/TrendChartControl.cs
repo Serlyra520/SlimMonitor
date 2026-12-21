@@ -318,9 +318,8 @@ namespace SlimMonitor
         {
             _legendHits.Clear();
 
-            using var titleBrush = new SolidBrush(_textColor);
-            using var dimBrush = new SolidBrush(_dimTextColor);
-            using var titleFont = new Font(Font, FontStyle.Bold);
+            var titleBrush = src.Core.UIUtils.GetBrush(_textColor);
+            var titleFont = UIFonts.Bold(9);
 
             if (!string.IsNullOrEmpty(Title))
                 g.DrawString(Title, titleFont, titleBrush, S(16), S(12));
@@ -491,7 +490,11 @@ namespace SlimMonitor
                     if (s.Points[mid].Time < _hoverTime.Value) lo = mid + 1;
                     else hi = mid;
                 }
-                if (lo == s.Points.Count || s.Points[lo].Time != _hoverTime.Value) continue;
+                if (lo == s.Points.Count || s.Points[lo].Time != _hoverTime.Value)
+                {
+                    rows.Add($"{s.Label}   —");
+                    continue;
+                }
                 var p = s.Points[lo];
                 using var marker = new SolidBrush(s.Color);
                 float y = ValueToY(p.Avg, plot, minValue, maxValue);
@@ -501,18 +504,18 @@ namespace SlimMonitor
             if (rows.Count <= 1) return;
 
             int rowHeight = Font.Height + S(6);
-            float width = Math.Min(plot.Width - S(12), rows.Max(r => g.MeasureString(r, Font).Width) + S(22));
+            float width = Math.Min(plot.Width - S(12), rows.Max(r => TextRenderer.MeasureText(r, Font).Width) + S(22));
             float height = rows.Count * rowHeight + S(10);
             float left = Math.Max(plot.Left, x + width + S(12) > plot.Right ? x - width - S(12) : x + S(12));
             float top = plot.Top + S(8);
 
-            using var path = RoundedRect(new RectangleF(left, top, width, height), S(5));
+            using var path = src.Core.UIUtils.RoundRect(Rectangle.Round(new RectangleF(left, top, width, height)), S(5));
             using var bg = new SolidBrush(_tooltipBack);
             using var border = new Pen(UIColors.Border, 1);
             g.FillPath(bg, path);
             g.DrawPath(border, path);
 
-            using var brush = new SolidBrush(_textColor);
+
             for (int i = 0; i < rows.Count; i++)
             {
                 TextRenderer.DrawText(g, rows[i], Font, new Rectangle((int)left + S(8), (int)top + S(5) + i * rowHeight,
@@ -594,18 +597,6 @@ namespace SlimMonitor
         private static string FormatTimeLabel(DateTime time, TimeSpan span)
         {
             return time.ToString(span.TotalDays >= 1 ? "MM-dd HH:mm" : span.TotalMinutes >= 10 ? "HH:mm" : "HH:mm:ss");
-        }
-
-        private static GraphicsPath RoundedRect(RectangleF rect, float radius)
-        {
-            float d = radius * 2;
-            var path = new GraphicsPath();
-            path.AddArc(rect.X, rect.Y, d, d, 180, 90);
-            path.AddArc(rect.Right - d, rect.Y, d, d, 270, 90);
-            path.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0, 90);
-            path.AddArc(rect.X, rect.Bottom - d, d, d, 90, 90);
-            path.CloseFigure();
-            return path;
         }
 
         private int S(int pixel)

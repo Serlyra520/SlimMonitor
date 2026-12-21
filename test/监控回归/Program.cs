@@ -13,7 +13,9 @@ static class Program
     [STAThread]
     static void Main(string[] args)
     {
-        ApplicationConfiguration.Initialize();
+        Application.SetHighDpiMode(HighDpiMode.SystemAware);
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
         Settings.GlobalBlockSave = true;
         if (args.Contains("--cover"))
         {
@@ -30,6 +32,7 @@ static class Program
         }
 
         if (args.Contains("--release")) { ReleaseTests.Run(args.Contains("--live")).GetAwaiter().GetResult(); return; }
+        if (args.Contains("--audit")) { AuditTests.Run(); return; }
         if (args.Contains("--layouts")) { LayoutTests.Run(); return; }
         if (args.Contains("--calibration")) { CalibrationTests.Run(); return; }
         if (args.Contains("--smart-style")) { DisplayAndLogTests.TestStyle(args.Contains("--live")); return; }

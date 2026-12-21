@@ -62,6 +62,12 @@ namespace SlimMonitor.src.UI.Helpers
         // =================================================================
         public async void CheckTheme(bool force = false)
         {
+            try { await ApplyThemeAsync(force); }
+            catch (Exception ex) { DiagnosticsLog.Write("TaskbarTheme", ex); }
+        }
+
+        private async Task ApplyThemeAsync(bool force)
+        {
             int version = ++_themeVersion;
             AdaptiveAppearance.Style? style = null;
             if (_cfg.SmartStyle && _form.Visible && _form.IsHandleCreated)
@@ -100,7 +106,7 @@ namespace SlimMonitor.src.UI.Helpers
                         _transparentKey = customColor;
                     }
                 } 
-                catch { _transparentKey = Color.Black; }
+                catch (ArgumentException) { _transparentKey = Color.FromArgb(40, 40, 41); }
             }
             else
             {
@@ -149,6 +155,7 @@ namespace SlimMonitor.src.UI.Helpers
         {
             if (_hTaskbar == IntPtr.Zero) return;
 
+            int Margin(int px) => (int)Math.Round(px * TaskbarWinHelper.GetTaskbarDpi(_hTaskbar) / 96d);
             bool vertical = IsVertical();
             if (_winHelper.UsesInternalLayout)
             {
@@ -163,21 +170,24 @@ namespace SlimMonitor.src.UI.Helpers
             {
                 int limit = hasTray && tray.Top >= _taskbarRect.Top && tray.Bottom <= _taskbarRect.Bottom
                     ? tray.Top : _taskbarRect.Bottom;
-                int top = Math.Max(_taskbarRect.Top, limit - _form.Height - _cfg.TaskbarManualOffset - 6);
+                int top = Math.Max(_taskbarRect.Top, limit - _form.Height - _cfg.TaskbarManualOffset - Margin(6));
                 _winHelper.SetPosition(_hTaskbar, _taskbarRect.Left, top, _taskbarRect.Width, _form.Height);
                 return;
             }
 
-            var (centered, widgetWidth) = TaskbarWinHelper.GetOptions();
+            var (centered, widgetWidth) = TaskbarWinHelper.GetOptions(TaskbarWinHelper.GetTaskbarDpi(_hTaskbar));
             int left;
             if (centered && _cfg.TaskbarAlignLeft)
-                left = _taskbarRect.Left + 6 + Math.Max(0, widgetWidth + _cfg.TaskbarManualOffset);
+                left = _taskbarRect.Left + Margin(6) + Math.Max(0, widgetWidth + _cfg.TaskbarManualOffset);
             else
             {
-                int limit = hasTray ? tray.Left - 6 : _taskbarRect.Right - 10 - (_isWin11 ? 90 : 0);
+                int limit = hasTray ? tray.Left - Margin(6) : _taskbarRect.Right - Margin(_isWin11 ? 100 : 10);
                 left = limit - panelWidth - _cfg.TaskbarManualOffset - (centered ? 0 : widgetWidth);
             }
-            _winHelper.SetPosition(_hTaskbar, left, _taskbarRect.Top, panelWidth, _taskbarHeight);
+            int right = hasTray && tray.Left > _taskbarRect.Left ? tray.Left : _taskbarRect.Right;
+            int width = Math.Min(panelWidth, Math.Max(1, right - _taskbarRect.Left));
+            left = Math.Clamp(left, _taskbarRect.Left, right - width);
+            _winHelper.SetPosition(_hTaskbar, left, _taskbarRect.Top, width, _taskbarHeight);
         }
 
         public void BuildVerticalLayout(List<Column> cols, Font font)
@@ -190,7 +200,9 @@ namespace SlimMonitor.src.UI.Helpers
             int itemHeight = (int)(s.Size * 1.5f + 6); 
             itemHeight = Math.Max(20, _cfg.SmartStyle ? font.Height + 4 : itemHeight);
 
-            int margin = Math.Max(0, s.Inner / 2);
+            int rows = cols.Sum(c => (c.Top != null ? 1 : 0) + (c.Bottom != null ? 1 : 0));
+            if (rows > 0) itemHeight = Math.Min(itemHeight, Math.Max(1, _taskbarRect.Height / rows));
+            int margin = Math.Clamp(s.Inner / 2, 0, w / 4);
             int contentWidth = w - (margin * 2);
 
             int y = 0;
@@ -231,14 +243,8 @@ namespace SlimMonitor.src.UI.Helpers
             switch (_cfg.TaskbarDoubleClickAction)
             {
                 case 1: try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("taskmgr") { UseShellExecute = true }); } catch { } break;
-                case 2: 
-                    foreach (Form f in Application.OpenForms) { if (f is SettingsForm) { f.Activate(); return; } }
-                    new SettingsForm(_cfg, ui, mainForm).Show(); 
-                    break;
-                case 3: 
-                    foreach (Form f in Application.OpenForms) { if (f is TrafficHistoryForm) { f.Activate(); return; } }
-                    new TrafficHistoryForm(_cfg).Show(); 
-                    break;
+                case 2: mainForm.OpenSettings("Taskbar"); break;
+                case 3: mainForm.OpenTrafficHistory(); break;
                 case 0: 
                 default:
                     if (mainForm.Visible) mainForm.HideMainWindow(); else mainForm.ShowMainWindow();

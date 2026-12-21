@@ -5,10 +5,10 @@ namespace SlimMonitor.src.Core.Actions;
 public static class AppActions
 {
     // 提交草稿只重建一次主题、监控布局、任务栏和菜单。
-    public static void ApplyAllSettings(Settings cfg, MainForm mainForm, UIController ui, bool applyAutoStart = false)
+    public static void ApplyAllSettings(Settings cfg, MainForm mainForm, UIController ui)
     {
         mainForm.ScheduleUpdates();
-        if (applyAutoStart) AutoStart.Set(cfg.AutoStart);
+
         LanguageManager.Load(cfg.Language);
         cfg.SyncToLanguage();
         HardwareMonitor.Instance?.RefreshHardwareConfig();
@@ -35,9 +35,12 @@ public static class AppActions
         if (!cfg.SmartStyle) form.Opacity = Math.Clamp(cfg.Opacity, .1, 1);
     }
 
+    internal static bool NeedsTray(Settings cfg) => cfg.HideTrayIcon && (cfg.HideMainForm || cfg.ClickThrough)
+        && (!cfg.ShowTaskbar || cfg.TaskbarClickThrough);
+
     public static void ApplyVisibility(Settings cfg, MainForm form)
     {
-        if (cfg.HideTrayIcon && (cfg.HideMainForm || cfg.ClickThrough) && (!cfg.ShowTaskbar || cfg.TaskbarClickThrough))
+        if (NeedsTray(cfg))
         {
             cfg.HideTrayIcon = false;
             cfg.Save();

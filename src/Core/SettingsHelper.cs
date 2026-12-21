@@ -13,7 +13,8 @@ namespace SlimMonitor
         // Cache path
         private static readonly string _cachedPath = Path.Combine(AppPaths.Data, "settings.json");
         private static readonly string _backupPath = Path.Combine(AppPaths.Data, "settings.json.bak");
-        private static readonly string _tempPath = Path.Combine(AppPaths.Data, "settings.json.tmp");
+        private static readonly string _tempPath = Path.Combine(AppPaths.Data, $"settings.{Environment.ProcessId}.tmp");
+        private static readonly JsonSerializerOptions Options = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
         private static readonly object _ioLock = new object();
         public static string FilePath => _cachedPath;
 
@@ -31,9 +32,6 @@ namespace SlimMonitor
                 s = TryLoadFile(FilePath) ?? TryLoadFile(_backupPath) ?? new Settings { Language = "zh" };
             }
 
-            if (AppPaths.Installed && s.AutoStart && Environment.ProcessPath is string path)
-                s.AutoStart = src.SystemServices.AutoStart.RestoreInstalled(path);
-
             s.Language = LanguageManager.Normalize(s.Language);
             s.Skin = ThemeManager.ResolveName(s.Skin);
             HardwareCalibration.Normalize(s);
@@ -43,12 +41,6 @@ namespace SlimMonitor
             if (s.MonitorItems == null || s.MonitorItems.Count == 0)
             {
                 s.InitDefaultItems();
-                // Ensure TaskbarSortIndex has initial value
-                foreach (var item in s.MonitorItems)
-                {
-                    if (item.TaskbarSortIndex == 0)
-                        item.TaskbarSortIndex = item.SortIndex;
-                }
             }
             else
             {
@@ -80,7 +72,7 @@ namespace SlimMonitor
             if (s.MainFormDoubleClickAction is < 0 or > 3) s.MainFormDoubleClickAction = 0;
             if (s.TaskbarDoubleClickAction is < 0 or > 3) s.TaskbarDoubleClickAction = 0;
             s.InternAllStrings();
-            var keys = s.MonitorItems.Select(m => m.Key).ToHashSet();
+            var keys = s.MonitorItems!.Select(m => m.Key).ToHashSet();
             CanvasLayout Restore(CanvasLayout? layout)
             {
                 layout?.Items?.RemoveAll(item => item == null || !keys.Contains(item.Key));
@@ -94,28 +86,42 @@ namespace SlimMonitor
             return s;
         }
 
-        public static void Save(this Settings settings)
+        private static long _generation;
+
+        // 在配置所属线程生成快照。后台写盘若已被后续保存或重置替代则丢弃。
+        public static void Save(this Settings settings, bool background = false)
         {
             if (GlobalBlockSave) return;
-
             try
             {
-                var json = JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true });
-                lock (_ioLock)
+                string json;
+                long generation;
+                lock (settings)
                 {
-                    AtomicWrite(json);
+                    json = JsonSerializer.Serialize(settings, Options);
+                    generation = Interlocked.Increment(ref _generation);
                 }
+                void Write()
+                {
+                    lock (_ioLock)
+                    {
+                        if (GlobalBlockSave || generation != Interlocked.Read(ref _generation)) return;
+                        try { AtomicWrite(json); }
+                        catch (Exception ex) { DiagnosticsLog.Write("Settings.Write", ex); }
+                        finally { CleanupTempFile(); }
+                    }
+                }
+                if (background) _ = Task.Run(Write);
+                else Write();
             }
-            catch
-            {
-                CleanupTempFile();
-            }
+            catch (Exception ex) { DiagnosticsLog.Write("Settings.Save", ex); }
         }
 
         public static void DeleteStoredSettings()
         {
             lock (_ioLock)
             {
+                Interlocked.Increment(ref _generation);
                 DeleteFileIfExists(FilePath);
                 DeleteFileIfExists(_backupPath);
                 DeleteFileIfExists(_tempPath);
@@ -129,10 +135,7 @@ namespace SlimMonitor
                 if (!File.Exists(path)) return null;
 
                 var json = File.ReadAllText(path);
-                return JsonSerializer.Deserialize<Settings>(json, new JsonSerializerOptions
-                {
-                    PropertyNameCaseInsensitive = true
-                });
+                return JsonSerializer.Deserialize<Settings>(json, Options);
             }
             catch
             {
@@ -299,97 +302,34 @@ namespace SlimMonitor
             var defaultList = temp.MonitorItems;
             
             // 找出缺失项 (保持 DefaultList 的相对顺序)
-            var newItems = defaultList
-                .Where(std => !settings.MonitorItems.Any(usr => usr.Key.Equals(std.Key, StringComparison.OrdinalIgnoreCase)))
-                .ToList();
-
-            if (newItems.Count == 0) return;
-
-            bool listChanged = false;
-
-            foreach (var newItem in newItems)
+            var existing = settings.MonitorItems.GroupBy(m => m.Key, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+            if (defaultList.All(m => existing.ContainsKey(m.Key))) return;
+            var inserts = new Dictionary<MonitorItemConfig, List<MonitorItemConfig>>();
+            var leading = new List<MonitorItemConfig>();
+            var next = leading;
+            foreach (var item in defaultList)
             {
-                // [智能锚点逻辑]
-                // 不使用硬编码的 SortIndex，而是寻找该项在 DefaultList 中的"前一个邻居" (Anchor)
-                // 如果用户把邻居移到了别处，新项会紧随其后。
-                
-                MonitorItemConfig? anchor = null;
-                int myDefIdx = defaultList.FindIndex(x => x.Key == newItem.Key);
-                
-                // 往前回溯寻找最近的有效锚点
-                for (int k = myDefIdx - 1; k >= 0; k--)
-                {
-                    var prevKey = defaultList[k].Key;
-                    var existing = settings.MonitorItems.FirstOrDefault(x => x.Key.Equals(prevKey, StringComparison.OrdinalIgnoreCase));
-                    if (existing != null)
-                    {
-                        anchor = existing;
-                        break;
-                    }
-                }
-
-                // === A. Panel SortIndex ===
-                int targetIndex;
-                if (anchor != null)
-                {
-                    targetIndex = anchor.SortIndex + 1;
-                }
-                else
-                {
-                    // 没锚点 (说明是队首)，插在当前最小值前面
-                    int min = settings.MonitorItems.Count > 0 ? settings.MonitorItems.Min(x => x.SortIndex) : 0;
-                    targetIndex = min - 1;
-                }
-
-                // 挤开后续项
-                foreach (var item in settings.MonitorItems.Where(x => x.SortIndex >= targetIndex))
-                    item.SortIndex++;
-                
-                newItem.SortIndex = targetIndex;
-
-                // === B. Taskbar SortIndex ===
-                int targetTbIndex;
-                if (anchor != null)
-                {
-                    targetTbIndex = anchor.TaskbarSortIndex + 1;
-                }
-                else
-                {
-                    // [Fix] 没锚点 (如 DASH 这种排在队首的) 或锚点未开启任务栏
-                    // 策略：看该项在 Default 中的原始意图。
-                    // 如果 Default 中 TaskbarSortIndex 很大 (>1000)，说明意图是放后面 -> 插在 Max + 1
-                    // 如果 Default 中 TaskbarSortIndex 很小 (<1000)，说明意图是放前面 -> 插在 Min - 1
-                    
-                    var validItems = settings.MonitorItems.Where(x => x.TaskbarSortIndex != 0).ToList();
-                    
-                    if (newItem.TaskbarSortIndex > 1000)
-                    {
-                        // 意图：放后面
-                        int max = validItems.Count > 0 ? validItems.Max(x => x.TaskbarSortIndex) : 0;
-                        targetTbIndex = max + 1;
-                    }
-                    else
-                    {
-                        // 意图：放前面
-                        int min = validItems.Count > 0 ? validItems.Min(x => x.TaskbarSortIndex) : 1;
-                        targetTbIndex = min - 1;
-                        if (targetTbIndex == 0) targetTbIndex = -1; // 避开 0
-                    }
-                }
-
-                foreach (var item in settings.MonitorItems.Where(x => x.TaskbarSortIndex >= targetTbIndex))
-                    item.TaskbarSortIndex++;
-
-                newItem.TaskbarSortIndex = targetTbIndex;
-
-                settings.MonitorItems.Add(newItem);
-                listChanged = true;
+                if (existing.TryGetValue(item.Key, out var anchor)) inserts[anchor] = next = new();
+                else next.Add(item);
             }
-
-            if (listChanged)
+            List<MonitorItemConfig> Ordered(bool bar)
             {
-                settings.MonitorItems = settings.MonitorItems.OrderBy(x => x.SortIndex).ToList();
+                var result = new List<MonitorItemConfig>();
+                result.AddRange(leading.Where(m => !bar || m.TaskbarSortIndex <= 1000));
+                foreach (var item in settings.MonitorItems.OrderBy(m => bar ? m.TaskbarSortIndex : m.SortIndex))
+                {
+                    result.Add(item);
+                    if (inserts.TryGetValue(item, out var additions)) result.AddRange(additions);
+                }
+                if (bar) result.AddRange(leading.Where(m => m.TaskbarSortIndex > 1000));
+                for (int i = 0; i < result.Count; i++)
+                    if (bar) result[i].TaskbarSortIndex = i + 1;
+                    else result[i].SortIndex = i;
+                return result;
             }
+            Ordered(true);
+            settings.MonitorItems = Ordered(false);
         }
 
         public static Settings.TBStyle GetStyle(this Settings settings)
@@ -423,11 +363,11 @@ namespace SlimMonitor
 
         internal static void SaveMaxRecordsIfDue(this Settings settings)
         {
-            if (settings.MaxRecordsChanged && (DateTime.Now - settings.LastAutoSaveTime).TotalSeconds > 30)
+            if (settings.MaxRecordsChanged && Environment.TickCount64 - settings.LastAutoSaveTick > 30000)
             {
-                settings.Save();
+                settings.Save(background: true);
                 settings.MaxRecordsChanged = false;
-                settings.LastAutoSaveTime = DateTime.Now;
+                settings.LastAutoSaveTick = Environment.TickCount64;
             }
         }
     }

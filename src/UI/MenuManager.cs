@@ -16,7 +16,7 @@ public static class MenuManager
 
         ToolStripMenuItem Add(string key, string glyph, Action? activate = null)
         {
-            var item = new ToolStripMenuItem(LanguageManager.T(key)) { Name = glyph };
+            var item = new ToolStripMenuItem(LanguageManager.T(key)) { Tag = glyph };
             if (activate != null) item.Click += (_, _) => activate();
             menu.Items.Add(item);
             return item;
@@ -24,8 +24,7 @@ public static class MenuManager
 
         Add("Menu.SettingsPanel", "\uE713", () =>
         {
-            using var editor = new SettingsForm(cfg, ui!, form, targetPage);
-            editor.ShowDialog(form);
+            form.OpenSettings(targetPage);
         });
         Add("Menu.RecoverOverlay", "\uE8A7", () => form.ShowMainWindow());
         menu.Items.Add(new ToolStripSeparator());
@@ -58,6 +57,7 @@ public static class MenuManager
         Option("Editor.SmartStyle", cfg.SmartStyle, () =>
         {
             cfg.SmartStyle = !cfg.SmartStyle;
+            cfg.Save();
             AppActions.ApplyThemeAndLayout(cfg, ui, form, retainData: true);
             form.EnsureVisibleAndSavePos();
         });
@@ -66,14 +66,13 @@ public static class MenuManager
         {
             Add("Menu.EditCanvas", "\uE91B", () =>
             {
-                using var editor = new SettingsForm(cfg, ui!, form, "Canvas");
-                editor.ShowDialog(form);
+                form.OpenSettings("Canvas");
             });
         }
         else
         {
             var metrics = MenuMonitorHelper.Build(form, cfg, ui, taskbar);
-            metrics.Name = "\uE8FD";
+            metrics.Tag = "\uE8FD";
             menu.Items.Add(metrics);
         }
         Add("Editor.LogTitle", "\uE9D9", () =>

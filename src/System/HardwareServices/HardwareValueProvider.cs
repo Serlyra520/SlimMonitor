@@ -1,10 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using LibreHardwareMonitor.Hardware;
 using SlimMonitor.src.Core;
-using Debug = System.Diagnostics.Debug;
 
 namespace SlimMonitor.src.SystemServices
 {
@@ -31,8 +29,8 @@ namespace SlimMonitor.src.SystemServices
         // 对象级缓存：(Sensor对象)
         private Dictionary<string, ISensor> _manualSensorCache = new();
 
-        private const float AutoMoboTempHardMax = 95f;
-        private const float ManualMoboTempHardMax = 125f;
+
+
 
         // 配置版本追踪，用于自动触发预热
         private string _lastPrefCpuFan = "";
@@ -59,121 +57,43 @@ namespace SlimMonitor.src.SystemServices
             _componentProcessor = new ComponentProcessor(c, map);
         }
 
-        // ★★★ [新增] 清空缓存并重新预热（当硬件重载或配置变更时调用） ★★★
+        // 读取硬件树和发布映射受同一把硬件锁保护。
         public void PreCacheAllSensors(SensorMap map)
         {
-            var newCache = map.GetInternalMap();
-
-            // 记录当前预热的配置版本
-            _lastPrefCpuFan = _cfg.PreferredCpuFan;
-            _lastPrefCpuPump = _cfg.PreferredCpuPump;
-            _lastPrefCaseFan = _cfg.PreferredCaseFan;
-            _lastPrefMoboTemp = _cfg.PreferredMoboTemp;
-            _lastPrefDisk = _cfg.PreferredDisk;
-            _lastPrefNet = _cfg.PreferredNetwork;
-            _lastPrefGpu = _cfg.PreferredGpu ?? "";
-
-            // 1. 预查找用户指定的首选传感器 (风扇、水泵、主板温度)
-            string[] preferredKeys = { "CPU.Fan", "CPU.Pump", "CASE.Fan", "MOBO.Temp" };
-            foreach (var key in preferredKeys)
-            {
-                string pref = (key == "CPU.Fan") ? _lastPrefCpuFan :
-                             (key == "CPU.Pump") ? _lastPrefCpuPump :
-                             (key == "CASE.Fan") ? _lastPrefCaseFan : _lastPrefMoboTemp;
-
-                SensorType type = (key == "MOBO.Temp") ? SensorType.Temperature : SensorType.Fan;
-
-                if (!string.IsNullOrEmpty(pref) && !pref.Contains("自动") && !pref.Contains("Auto"))
-                {
-                    var s = FindSensorReverse(pref, type);
-                    if (s != null) newCache[key] = s;
-                }
-            }
-
-            // 2. 预查找首选磁盘 (DISK.*)
-            if (!string.IsNullOrEmpty(_lastPrefDisk))
-            {
-                var disk = _computer.Hardware.FirstOrDefault(h => h.HardwareType == HardwareType.Storage && h.Name.Equals(_lastPrefDisk, StringComparison.OrdinalIgnoreCase));
-                if (disk != null)
-                {
-                    foreach (var s in disk.Sensors)
-                    {
-                        if (s.SensorType == SensorType.Throughput)
-                        {
-                            if (SensorMap.Has(s.Name, "read")) newCache["DISK.Read"] = s;
-                            else if (SensorMap.Has(s.Name, "write")) newCache["DISK.Write"] = s;
-                        }
-                    }
-                    
-                    // 独立处理温度筛选逻辑 (复用 DiskManager 算法)
-                    var bestTemp = DiskManager.FindBestTempSensor(disk);
-                    if (bestTemp != null) newCache["DISK.Temp"] = bestTemp;
-                }
-            }
-
-            // 3. 预查找首选网络 (NET.*)
-            if (!string.IsNullOrEmpty(_lastPrefNet))
-            {
-                var net = _computer.Hardware.FirstOrDefault(h => h.HardwareType == HardwareType.Network && h.Name.Equals(_lastPrefNet, StringComparison.OrdinalIgnoreCase));
-                if (net != null)
-                {
-                    foreach (var s in net.Sensors)
-                    {
-                        if (s.SensorType == SensorType.Throughput)
-                        {
-                            if (SensorMap.Has(s.Name, "upload") || SensorMap.Has(s.Name, "sent") || SensorMap.Has(s.Name, "up")) newCache["NET.Up"] = s;
-                            else if (SensorMap.Has(s.Name, "download") || SensorMap.Has(s.Name, "received") || SensorMap.Has(s.Name, "down")) newCache["NET.Down"] = s;
-                        }
-                    }
-                }
-            }
-
-            // 4. 原子更新缓存
             lock (_lock)
             {
-                _manualSensorCache = newCache;
+                var cache = map.GetInternalMap();
+                _lastPrefCpuFan = _cfg.PreferredCpuFan;
+                _lastPrefCpuPump = _cfg.PreferredCpuPump;
+                _lastPrefCaseFan = _cfg.PreferredCaseFan;
+                _lastPrefMoboTemp = _cfg.PreferredMoboTemp;
+                _lastPrefDisk = _cfg.PreferredDisk;
+                _lastPrefNet = _cfg.PreferredNetwork;
+                _lastPrefGpu = _cfg.PreferredGpu;
+                if (!HardwareScanner.Automatic(_lastPrefMoboTemp))
+                {
+                    var sensors = _computer.Hardware.SelectMany(hw => HardwareScanner.BoardSensors(hw, SensorType.Temperature));
+                    cache.Remove("MOBO.Temp");
+                    if (HardwareScanner.Resolve(sensors, _computer, _lastPrefMoboTemp) is { } selected)
+                        cache["MOBO.Temp"] = selected;
+                }
+                if (HardwareScanner.Find(_computer, _lastPrefDisk, hw => hw.HardwareType == HardwareType.Storage) is { } disk)
+                {
+                    foreach (var sensor in disk.Sensors.Where(s => s.SensorType == SensorType.Throughput))
+                    {
+                        if (HardwareRules.Has(sensor.Name, "read")) cache["DISK.Read"] = sensor;
+                        if (HardwareRules.Has(sensor.Name, "write")) cache["DISK.Write"] = sensor;
+                    }
+                    if (DiskManager.FindBestTempSensor(disk) is { } temp) cache["DISK.Temp"] = temp;
+                }
+                if (HardwareScanner.Find(_computer, _lastPrefNet, hw => hw.HardwareType == HardwareType.Network) is { } net)
+                    foreach (var sensor in net.Sensors.Where(s => s.SensorType == SensorType.Throughput))
+                        if (NetworkManager.Direction(sensor.Name) is string key) cache[key] = sensor;
+
+                _manualSensorCache = cache;
                 _tickCache.Clear();
                 _componentProcessor.ClearCache();
             }
-        }
-
-        /// <summary>
-        /// 极速反向查找：解析保存的字符串（格式：SensorName [HardwareName]）并定位到 ISensor 对象
-        /// </summary>
-        private ISensor? FindSensorReverse(string savedString, SensorType type)
-        {
-            if (string.IsNullOrEmpty(savedString) || savedString.Contains("Auto") || savedString.Contains("自动")) 
-                return null;
-
-            int idx = savedString.LastIndexOf('[');
-            if (idx < 0) return null; 
-
-            string targetSensorName = savedString.Substring(0, idx).Trim();
-            string targetHardwareName = savedString.Substring(idx + 1).TrimEnd(']');
-
-            ISensor? SearchBranch(IHardware h)
-            {
-                foreach (var s in h.Sensors)
-                {
-                    if (s.SensorType == type && s.Name == targetSensorName)
-                        return s; 
-                }
-                foreach (var sub in h.SubHardware)
-                {
-                    var s = SearchBranch(sub);
-                    if (s != null) return s;
-                }
-                return null;
-            }
-
-            foreach (var hw in _computer.Hardware)
-            {
-                if (hw.Name == targetHardwareName)
-                {
-                    return SearchBranch(hw);
-                }
-            }
-            return null;
         }
 
         public void ClearCache()
@@ -196,36 +116,27 @@ namespace SlimMonitor.src.SystemServices
             {
                 _tickCache.Clear();
 
-                bool gpuChanged = _lastPrefGpu != (_cfg.PreferredGpu ?? "");
-                if (gpuChanged)
-                {
-                    _sensorMap.Rebuild(_computer, _cfg);
-                }
-
-                // 自动检测配置变更：如果用户更改了首选风扇/磁盘/显卡，立即自动预热
-                if (gpuChanged ||
-                    _lastPrefCpuFan != _cfg.PreferredCpuFan ||
-                    _lastPrefCpuPump != _cfg.PreferredCpuPump ||
-                    _lastPrefCaseFan != _cfg.PreferredCaseFan ||
-                    _lastPrefMoboTemp != _cfg.PreferredMoboTemp ||
-                    _lastPrefDisk != _cfg.PreferredDisk ||
-                    _lastPrefNet != _cfg.PreferredNetwork)
-                {
-                    PreCacheAllSensors(_sensorMap);
-                }
+                bool gpu = _lastPrefGpu != _cfg.PreferredGpu;
+                bool fan = _lastPrefCpuFan != _cfg.PreferredCpuFan || _lastPrefCpuPump != _cfg.PreferredCpuPump ||
+                    _lastPrefCaseFan != _cfg.PreferredCaseFan;
+                bool disk = _lastPrefDisk != _cfg.PreferredDisk, net = _lastPrefNet != _cfg.PreferredNetwork;
+                if (!gpu && !fan && !disk && !net && _lastPrefMoboTemp == _cfg.PreferredMoboTemp) return;
+                if (gpu || fan) _sensorMap.Rebuild(_computer, _cfg);
+                if (gpu) { Settings.DetectedGpuVramTotalGB = 0; _nvidia.Dispose(); }
+                if (disk) _diskManager.ClearCache();
+                if (net) _networkManager.ClearCache();
+                _lastValidMap.Clear();
+                PreCacheAllSensors(_sensorMap);
             }
         }
 
+        internal static float VramCapacity(float total) => total >= 10485760 ? total / 1073741824f : total / 1024f;
 
-        // ===========================================================
-        // ===================== 公共取值入口 =========================
-        // ===========================================================
         public float? GetStartupValue(string key)
         {
-            if (_lastValidMap.TryGetValue(key, out float lastVal)) return lastVal;
 
             bool useCounter = _cfg.UseWinPerCounters && _perfManager.IsInitialized;
-            if (!useCounter) return null;
+            if (!useCounter && key != "MEM.Load") return null;
 
             if (key == "CPU.Load")
             {
@@ -261,23 +172,8 @@ namespace SlimMonitor.src.SystemServices
 
         public float? GetValue(string key)
         {
-            // ★★★ [优化] 使用 TryEnter 限制重载期间的等待时间 ★★★
-            // 如果 10ms 内拿不到锁（说明正在重载硬件），直接返回 null
-            bool lockTaken = false;
-            try
+            lock (_lock)
             {
-                Monitor.TryEnter(_lock, 10, ref lockTaken);
-                if (!lockTaken) 
-                {
-                    // ★★★ [Fix] 如果无法获取锁（硬件正在重载），优先返回上一帧的有效值，防止 UI 闪烁 ★★★
-                    // 因为 _lastValidMap 仅在 GetValue 内部（采样线程）写入，
-                    // 而后台线程（UpdateAll/Reload）只读不写或完全不访问它，
-                    // 所以此时读取是安全的（虽然没有锁，但没有并发写入）。
-                    if (_lastValidMap.TryGetValue(key, out float lastVal)) return lastVal;
-                    return null;
-                }
-
-                // ★★★ [新增 3] 优先查缓存，如果本帧算过，直接返回 ★★★
                 if (_tickCache.TryGetValue(key, out float cachedVal)) return cachedVal;
 
 
@@ -316,7 +212,7 @@ namespace SlimMonitor.src.SystemServices
                                 result = _componentProcessor.GetCpuLoad();
                             }
 
-                            if (result == null) result = 0f;
+                            if (result == null) return null;
                         }
                         break;
 
@@ -326,17 +222,9 @@ namespace SlimMonitor.src.SystemServices
                         result = _componentProcessor.GetCpuTemp();
                         break;
 
-                    // 4. 每日流量
-                    case "DATA.DayUp":
-                        result = TrafficLogger.GetTodayStats().up;
-                        break;
-                    case "DATA.DayDown":
-                        result = TrafficLogger.GetTodayStats().down;
-                        break;
-
                     // 6. 内存
                     case "MEM.Load":
-                        if (useCounter)
+                        if (_cfg.UseWinPerCounters && _perfManager.MemoryReady)
                         {
                             var memData = _perfManager.GetMemoryData();
                             if (memData.Load.HasValue)
@@ -368,7 +256,7 @@ namespace SlimMonitor.src.SystemServices
                                     // 初始化总容量 (供容量显示模式使用)
                                     if (Settings.DetectedRamTotalGB <= 0)
                                     {
-                                        Settings.DetectedRamTotalGB = memTotal > 512.0f ? memTotal / 1024.0f : memTotal;
+                                        Settings.DetectedRamTotalGB = u?.SensorType == SensorType.SmallData ? memTotal / 1024f : memTotal;
                                     }
 
                                     // 计算负载百分比
@@ -382,20 +270,15 @@ namespace SlimMonitor.src.SystemServices
                                 result = sLoad.Value.Value;
                             }
                         }
-                        else
-                        {
-                            break; 
-                        }
                         break;
 
                     // 7. 显存
                     case "GPU.VRAM":
                         float? used = GetValue("GPU.VRAM.Used");
                         float? total = GetValue("GPU.VRAM.Total");
-                        if (used.HasValue && total.HasValue && total > 0)
+                        if (used is >= 0 && total is > 0 && float.IsFinite(total.Value) && used <= total)
                         {
-                            if (Settings.DetectedGpuVramTotalGB <= 0) Settings.DetectedGpuVramTotalGB = total.Value / 1024f;
-                            if (total > 10485760) { used /= 1048576f; total /= 1048576f; }
+                            Settings.DetectedGpuVramTotalGB = VramCapacity(total.Value);
                             result = used / total * 100f;
                         }
                         else
@@ -409,6 +292,7 @@ namespace SlimMonitor.src.SystemServices
                     case "CPU.Pump":
                     case "CASE.Fan":
                     case "GPU.Fan":
+                        skipGenericFallback = true;
                         if (_manualSensorCache.TryGetValue(key, out var fan)) result = fan.Value;
                         break;
 
@@ -430,24 +314,25 @@ namespace SlimMonitor.src.SystemServices
                     case "BAT.Power":
                     case "BAT.Voltage":
                     case "BAT.Current":
+                        skipGenericFallback = true;
                         result = BatteryService.GetBatteryValue(key, _manualSensorCache);
                         break;
 
                     // 默认分支：处理模糊匹配 (StartsWith/Contains)
                     default:
-                        if (key.StartsWith("NET"))
+                        if (key.StartsWith("NET.", StringComparison.Ordinal))
                         {
                             if (_manualSensorCache.TryGetValue(key, out var sNet))
                             {
                                 result = sNet.Value;
                             }
                             
-                            if (result == null)
+                            if (result == null && HardwareScanner.Automatic(_cfg.PreferredNetwork))
                             {
                                 result = _networkManager.GetBestValue(key, _computer, _cfg, _lastValidMap, _lock);
                             }
                         }
-                        else if (key.StartsWith("DISK"))
+                        else if (key.StartsWith("DISK.", StringComparison.Ordinal))
                         {
                             bool isSpecificDisk = !string.IsNullOrEmpty(_cfg.PreferredDisk);
                             if (useCounter && !isSpecificDisk)
@@ -466,7 +351,7 @@ namespace SlimMonitor.src.SystemServices
                                 result = sDisk.Value;
                             }
 
-                            if (result == null)
+                            if (result == null && (!isSpecificDisk || key.EndsWith(".Used", StringComparison.Ordinal)))
                             {
                                 result = _diskManager.GetBestValue(key, _computer, _cfg, _lastValidMap, _lock);
                             }
@@ -478,6 +363,7 @@ namespace SlimMonitor.src.SystemServices
                                 result = _perfManager.GetCpuFreq();
                             }
                             
+                            skipGenericFallback = true;
                             if (result == null)
                             {
                                 result = _componentProcessor.GetCompositeValue(key, _manualSensorCache);
@@ -491,7 +377,7 @@ namespace SlimMonitor.src.SystemServices
                 if (!skipGenericFallback && result == null && _manualSensorCache.TryGetValue(key, out var sGen))
                 {
                     var val = sGen.Value;
-                    if (val.HasValue && !float.IsNaN(val.Value)) 
+                    if (val.HasValue && float.IsFinite(val.Value))
                     { 
                         _lastValidMap[key] = val.Value; 
                         result = val.Value; 
@@ -512,54 +398,17 @@ namespace SlimMonitor.src.SystemServices
 
                 return null;
             }
-            finally
-            {
-                if (lockTaken) Monitor.Exit(_lock);
-            }
         }
 
-        private float? ReadMoboTemperature(ISensor sensor)
+        private static float? ReadMoboTemperature(ISensor sensor) =>
+            sensor.Value is > 0 and <= 125 ? sensor.Value : null;
+
+        internal bool TryReadNvidia(NvidiaMetrics.Requests requested)
         {
-            bool manualSensor = IsManualMoboTemperatureSelected();
-            var raw = sensor.Value;
-            if (!raw.HasValue || float.IsNaN(raw.Value) || float.IsInfinity(raw.Value) || raw.Value <= 0f)
-            {
-                return GetLastValidMoboTemperature(manualSensor);
-            }
-
-            float value = raw.Value;
-            bool overHardMax = manualSensor ? value > ManualMoboTempHardMax : value >= AutoMoboTempHardMax;
-            if (overHardMax)
-            {
-                return GetLastValidMoboTemperature(manualSensor);
-            }
-
-            _lastValidMap["MOBO.Temp"] = value;
-            return value;
-        }
-
-        private bool IsManualMoboTemperatureSelected()
-        {
-            string pref = _cfg.PreferredMoboTemp ?? "";
-            return !string.IsNullOrWhiteSpace(pref) &&
-                   !pref.Contains("自动", StringComparison.OrdinalIgnoreCase) &&
-                   !pref.Contains("Auto", StringComparison.OrdinalIgnoreCase);
-        }
-
-        private float? GetLastValidMoboTemperature(bool manualSensor)
-        {
-            float max = manualSensor ? ManualMoboTempHardMax : AutoMoboTempHardMax;
-            return _lastValidMap.TryGetValue("MOBO.Temp", out float last) &&
-                   last > 0f &&
-                   last <= max
-                ? last
-                : null;
-        }
-
-        internal bool TryReadNvidia()
-        {
-            if (!_nvidia.TryRead(_computer, _tickCache)) return false;
-            if (_cfg.IsAnyEnabled("GPU.Power")) FreshReadings["GPU.Power"] = _tickCache["GPU.Power"];
+            if (!_nvidia.TryRead(_computer, _tickCache, requested)) return false;
+            if (requested.Clock) FreshReadings["GPU.Clock"] = _tickCache["GPU.Clock"];
+            if (requested.Fan) FreshReadings["GPU.Fan"] = _tickCache["GPU.Fan"];
+            if (requested.Power) FreshReadings["GPU.Power"] = _tickCache["GPU.Power"];
             return true;
         }
 

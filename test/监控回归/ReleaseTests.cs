@@ -32,17 +32,23 @@ internal static class ReleaseTests
               ReleaseUpdates.UntilNext(now.AddHours(-1), now) == TimeSpan.FromHours(23), "daily checks");
         var cfg = new Settings();
         var draft = cfg.DeepClone();
-        Check(await ReleaseUpdates.CheckAsync(cfg, new Response("""{"draft":false,"prerelease":false,"tag_name":"v999.2"}""")) == "v999.2", "published update");
+        async Task<string?> Fetch(Response? response = null)
+        {
+            var result = await ReleaseUpdates.CheckAsync(default, response);
+            if (result.Tag != null) ReleaseUpdates.Remember(cfg, result.Tag);
+            return result.Tag;
+        }
+        Check(await Fetch(new Response("""{"draft":false,"prerelease":false,"tag_name":"v999.2"}""")) == "v999.2", "published update");
         SettingsChanger.Merge(cfg, draft);
         Check(ReleaseUpdates.Available(cfg) == "v999.2" && cfg.LastUpdateCheckUtc >= now, "cached update survives settings");
-        Check(await ReleaseUpdates.CheckAsync(cfg, new Response("""{"draft":true,"prerelease":false,"tag_name":"v1.0"}""")) == null &&
-              await ReleaseUpdates.CheckAsync(cfg, new Response("""{"draft":false,"prerelease":true,"tag_name":"v1.0"}""")) == null &&
-              await ReleaseUpdates.CheckAsync(cfg, new Response("{")) == null &&
-              await ReleaseUpdates.CheckAsync(cfg, new Response("{}", HttpStatusCode.Forbidden)) == null &&
+        Check(await Fetch(new Response("""{"draft":true,"prerelease":false,"tag_name":"v1.0"}""")) == null &&
+              await Fetch(new Response("""{"draft":false,"prerelease":true,"tag_name":"v1.0"}""")) == null &&
+              await Fetch(new Response("{")) == null &&
+              await Fetch(new Response("{}", HttpStatusCode.Forbidden)) == null &&
               cfg.LatestRelease == "v999.2", "ignore drafts, previews and failed checks");
         if (live)
         {
-            var release = await ReleaseUpdates.CheckAsync(cfg);
+            var release = await Fetch();
             Check(release == "v" + ReleaseUpdates.Current && ReleaseUpdates.Available(cfg) == null, "live release is current");
         }
 

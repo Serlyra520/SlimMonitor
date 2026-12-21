@@ -52,7 +52,7 @@ internal static class DisplayAndLogTests
         cfg.LogEnabled = true;
         log.Record(cfg, k => k == "CPU.Temp" ? 52.125f : throw new Exception(k), at);
         log.Record(cfg, _ => throw new Exception("interval"), at.AddMilliseconds(200));
-        Check(log.Count == 1 && log.Snapshot()[0].Values.SequenceEqual(new float[] { 52.125f }), "visible hardware and interval");
+        Check(log.Count == 1 && log.Snapshot()[0].Values.SequenceEqual(new double[] { 52.125 }), "visible hardware and interval");
         cfg.UseCanvas = true;
         cfg.Canvas.Items = [new() { Key = "GPU.Load" }, new() { Key = "GPU.Load" }];
         cfg.ShowTaskbar = true;
@@ -60,7 +60,7 @@ internal static class DisplayAndLogTests
         log.ResetColumns();
         log.Record(cfg, k => k == "CPU.Load" ? null : 25, at.AddSeconds(2));
         var rows = log.Snapshot();
-        Check(rows.Length == 2 && rows[1].Columns.Length == 2 && float.IsNaN(rows[1].Values[0]), "deduplicate, missing sample");
+        Check(rows.Length == 2 && rows[1].Columns.Length == 2 && double.IsNaN(rows[1].Values[0]), "deduplicate, missing sample");
         cfg.LogEnabled = false;
         log.Record(cfg, _ => throw new Exception("stopped"), at.AddMinutes(65));
         Check(log.Count == 2 && Directory.GetFiles(folder).Length == 0 && new MonitorLog().Count == 0, "session only, no auto files");
@@ -131,11 +131,12 @@ internal static class DisplayAndLogTests
         cfg.Canvas.Height = 1200;
         var fit = AdaptiveAppearance.Sizing(cfg, new Rectangle(0,0,1366,728), 1);
         Check(fit.Scale * cfg.Canvas.Width <= 1366 && fit.Scale * cfg.Canvas.Height <= 728, "large canvas fits small screen");
-        var small = TaskbarRenderer.ReloadStyle(cfg, 1.11f, 22);
+        using var renderer = new TaskbarRenderer();
+        var small = renderer.ReloadStyle(cfg, 1.11f, 22);
         Check(small.Size < 15 && small.Height <= 22 && cfg.TaskbarFontSize == 15, "compact taskbar font fits without changing settings");
         cfg.SmartStyle = false;
         Check(AdaptiveAppearance.Sizing(cfg, right, 1) == (.5f, .5f), "manual zoom restored");
-        Check(TaskbarRenderer.ReloadStyle(cfg).Size == 15, "manual taskbar font restored");
+        Check(renderer.ReloadStyle(cfg).Size == 15, "manual taskbar font restored");
         if (live) TestLiveAppearance();
     }
 

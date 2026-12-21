@@ -16,6 +16,21 @@ namespace SlimMonitor.src.SystemServices
         /// <summary>
         /// 尝试匹配传感器名称到标准 Key
         /// </summary>
+        internal static int Score(string key, ISensor sensor)
+        {
+            string name = sensor.Name;
+            return key switch
+            {
+                "BAT.Percent" => Has(name, "charge") ? 2 : 1,
+                "CPU.Power" or "GPU.Power" => Has(name, "package") ? 3 : Has(name, "board") ? 2 : 1,
+                "CPU.Voltage" => Has(name, "vcore") ? 3 : Has(name, "vid") ? 1 : 2,
+                "GPU.Temp" => Has(name, "core") ? 3 : Has(name, "hot spot") ? 2 : 1,
+                "GPU.VRAM.Used" or "GPU.VRAM.Total" when HardwareRules.ShouldUseSharedMemory(sensor.Hardware)
+                    => Has(name, "shared") ? 2 : 1,
+                _ => Has(name, "D3D") ? 0 : 1
+            };
+        }
+
         public static string? Match(IHardware hw, ISensor s)
         {
             string name = s.Name;
@@ -52,6 +67,8 @@ namespace SlimMonitor.src.SystemServices
             // --- GPU ---
             if (type is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel)
             {
+                if (s.SensorType == SensorType.Clock && (Has(name, "core") || Has(name, "graphics") || Has(name, "shader"))) return "GPU.Clock";
+                if (s.SensorType == SensorType.Power && (Has(name, "package") || Has(name, "board") || Has(name, "ppt") || Has(name, "core") || Has(name, "gpu"))) return "GPU.Power";
                 if (s.SensorType == SensorType.Load && (Has(name, "core") || Has(name, "d3d 3d"))) return "GPU.Load";
                 if (s.SensorType == SensorType.Temperature && (Has(name, "core") || Has(name, "hot spot") || Has(name, "soc") || Has(name, "vr"))) return "GPU.Temp";
                 
@@ -75,6 +92,7 @@ namespace SlimMonitor.src.SystemServices
                         // Fallback: 如果没有 Shared Memory (比如某些老驱动)，但有 Generic Memory，勉强用一下
                         // 但必须排除 Dedicated (核显通常没有专用显存，如果有也是假的或者极小)
                         if (isGenericMem && Has(name, "used")) return "GPU.VRAM.Used";
+                        if (isGenericMem && Has(name, "total")) return "GPU.VRAM.Total";
                     }
                     else
                     {
@@ -122,10 +140,6 @@ namespace SlimMonitor.src.SystemServices
                     // Fix: 过滤掉电池损耗/健康度数据 (通常也标记为 Level 类型)
                     if (Has(name, "Degradation") || Has(name, "Wear")) return null;
                     
-                    // ★★★ 优先选择包含 "Charge" 的传感器 ★★★
-                    if (Has(name, "Charge")) return "BAT.Percent";
-                    
-                    // 其他作为备选 (Weak)
                     return "BAT.Percent";
                 }
                 if (s.SensorType == SensorType.Power)

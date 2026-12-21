@@ -51,13 +51,13 @@ graph TD
 | :--- | :--- |
 | **NetworkManager.cs** | **网络管家**。负责网速监控（上传/下载）。统计网卡流量，并可扣除估算的 SMB 流量。 |
 | **DiskManager.cs** | **磁盘管家**。负责磁盘读写速度、活动时间及温度监控。支持按盘符过滤特定磁盘。 |
-| **BatteryService.cs** | **电池服务**。处理电池充放电逻辑。负责修正功率/电流的正负号（充电为正，放电为负），并提供测试用的模拟数据生成功能。 |
-| [NvidiaMetrics.cs](NvidiaMetrics.cs) | 单 NVIDIA 显卡的常用指标通过系统驱动中的 NVML 读取。多卡、额外显卡传感器、风扇、频率或查询失败时使用 LibreHardwareMonitor。 |
+| **BatteryService.cs** | **电池服务**。处理电池充放电逻辑。负责修正功率/电流的正负号（充电为正，放电为负）。 |
+| [NvidiaMetrics.cs](NvidiaMetrics.cs) | 选中单张 NVIDIA 显卡时，支持通过 NVML 读取常用指标、图形频率和实际风扇转速。多张 NVIDIA 卡、额外传感器或查询失败时使用 LibreHardwareMonitor。 |
 | **FpsCounter.cs** | **帧率服务**。按需订阅 DXGI、D3D9 和 DxgKrnl 的 Present 事件，按进程和交换链统计帧率。 |
 
 ### 扩展数据源
 
-[ExtraMetric](../../Core/ExtraMetric.cs) 定义扩展数据源的标识和格式。硬件树由 [HardwareMonitor](../HardwareMonitor.cs) 中的 `DiscoverSensors` 和 `ReadSelected` 枚举、读取。[ExtendedMonitor](ExtendedMonitor.cs) 管理系统、进程和网络采样的生命周期。[FrameWindow](FrameWindow.cs) 使用相邻提交事件的时间差计算低帧率。
+[ExtraMetric](../../Core/ExtraMetric.cs) 定义扩展数据源的标识和格式。硬件树由 [HardwareMonitor](../HardwareMonitor.cs) 中的 `DiscoverSensors` 和 `ReadSensors` 枚举、读取。[ExtendedMonitor](ExtendedMonitor.cs) 管理系统、进程和网络采样的生命周期。[FrameWindow](FrameWindow.cs) 使用相邻提交事件的时间差计算低帧率。
 
 ### 3.4 基础设施与工具 (Infrastructure & Utils)
 

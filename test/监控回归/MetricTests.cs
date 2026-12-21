@@ -111,11 +111,11 @@ internal static class MetricTests
         Check(!options.IsAnyEnabled("GPU"), "disabled taskbar does not request hardware");
         options.ShowTaskbar = true;
         Check(options.IsAnyEnabled("GPU"), "taskbar sampling resumes");
-        Check(NvidiaMetrics.Supports(options), "basic GPU counters");
+        Check(new NvidiaMetrics.Requests(options) == default, "basic GPU counters");
         barOnly.Key = "GPU.Clock";
-        Check(!NvidiaMetrics.Supports(options), "clock requires full GPU sample");
+        Check(new NvidiaMetrics.Requests(options).Clock, "request GPU clock");
         barOnly.Key = "GPU.Fan";
-        Check(!NvidiaMetrics.Supports(options), "fan requires full GPU sample");
+        Check(new NvidiaMetrics.Requests(options).Fan, "request GPU RPM");
         var fake = new Dictionary<string, float>();
         foreach (var type in new[] { HardwareType.GpuNvidia, HardwareType.Storage, HardwareType.Network })
         {
@@ -160,7 +160,9 @@ internal static class MetricTests
         {
             var config = new Settings { UseWinPerCounters = true, IgnoreSmbTraffic = false };
             config.InitDefaultItems();
+            config.MonitorItems.Single(m => m.Key == "DISK.Read").VisibleInPanel = true;
             counters.Update(config);
+            Check(!counters.DiskReady && counters.GetDiskRead() == null, "disk requires second sample");
             Thread.Sleep(1100);
             counters.Update(config);
             Check(counters.GetMemoryData().Load is >= 0 and <= 100 && counters.TotalMemoryGB > 0, "native memory");
@@ -170,7 +172,7 @@ internal static class MetricTests
             counters.Update(config);
             Check(counters.GetCpuLoad() == null && counters.GetDiskRead() == null, "release inactive query");
         }
-        var memory = new Dictionary<string, float>();
+        var memory = new Dictionary<string, double>();
         SystemReadings.Memory(memory);
         Check(memory["Available"] > 0 && memory["Commit"] > 0 && memory["Limit"] >= memory["Commit"], "Windows memory");
         var slow = SystemReadings.Slow(true, true, true);

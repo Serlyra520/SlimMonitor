@@ -12,26 +12,17 @@ namespace SlimMonitor
         private readonly Settings _cfg;
         private readonly System.Windows.Forms.Timer _timer;
 
-        private Label _lblSessionUp, _lblSessionDown;
-        private Label _lblTodayUp, _lblTodayDown;
-        private Label _lblListSummary;
-        private DataGridView _grid;
+        private Label _lblSessionUp = null!, _lblSessionDown = null!;
+        private Label _lblTodayUp = null!, _lblTodayDown = null!;
+        private Label _lblListSummary = null!;
+        private DataGridView _grid = null!;
         private Dictionary<HistoryViewMode, Button> _viewButtons = new Dictionary<HistoryViewMode, Button>();
 
         private HistoryViewMode _currentMode = HistoryViewMode.Daily;
 
         private float _scale = 1.0f;
 
-        // 参考 SettingsForm，使用 WS_EX_COMPOSITED 消除首次打开闪烁
-        protected override CreateParams CreateParams
-        {
-            get
-            {
-                CreateParams cp = base.CreateParams;
-                cp.ExStyle |= 0x02000000; // WS_EX_COMPOSITED
-                return cp;
-            }
-        }
+        private DateTime _shownDay = DateTime.Today;
 
         protected override void OnResizeBegin(EventArgs e)
         {
@@ -66,18 +57,16 @@ namespace SlimMonitor
             // 【修改点 1】开启窗体自身的双缓冲（解决背景白屏）
             this.DoubleBuffered = true;
 
-            using (Graphics g = this.CreateGraphics())
-            {
-                _scale = g.DpiX / 96.0f;
-            }
-
+            _scale = DeviceDpi / 96f;
+            Icon = Properties.Resources.AppIcon;
+            DpiChanged += (_, e) => { _scale = e.DeviceDpiNew / 96f; Invalidate(true); };
             this.Text = T("流量统计中心", "Traffic Statistics");
             this.Size = new Size(S(840), S(650));
             this.MinimumSize = new Size(S(840), S(650));
             this.StartPosition = FormStartPosition.CenterScreen;
             this.BackColor = C_Back;
             this.ForeColor = C_TextMain;
-            this.Font = new Font("Microsoft YaHei UI", 9F);
+            this.Font = UIFonts.Regular(9);
 
             // 【修改点 2】在 InitializeUI 前后加上挂起和恢复布局
             // 这会让系统知道：“我还没摆好控件，先别画，等我摆完了再一次性画出来”
@@ -94,7 +83,7 @@ namespace SlimMonitor
         }
 
         private string T(string zh, string en) => _cfg.Language.StartsWith("zh") ? zh : en;
-        private int S(int pixel) => (int)(pixel * _scale);
+        private int S(int pixel) => (int)Math.Round(pixel * _scale);
 
         private void InitializeUI()
         {
@@ -106,20 +95,25 @@ namespace SlimMonitor
                 BackColor = C_Panel,
             };
 
-            CreateDirectDash(pnlDash, S(50), T("本次运行", "Current Session"), out _lblSessionUp, out _lblSessionDown);
-
-            var split = new Label
+            var readings = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 2,
+                Padding = new Padding(S(18), S(18), S(18), S(12)) };
+            readings.RowStyles.Add(new RowStyle(SizeType.Percent, 40));
+            readings.RowStyles.Add(new RowStyle(SizeType.Percent, 60));
+            Label Add(int index, string title, Color ink)
             {
-                AutoSize = false,
-                Size = new Size(1, S(80)),
-                Location = new Point(S(400), S(25)),
-                BackColor = UIColors.Border,
-                Anchor = AnchorStyles.Top | AnchorStyles.Left
-            };
-            pnlDash.Controls.Add(split);
-
-            CreateDirectDash(pnlDash, S(450), T("今日汇总", "Today Total"), out _lblTodayUp, out _lblTodayDown);
-
+                readings.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
+                readings.Controls.Add(new Label { Text = title, AutoEllipsis = true, Dock = DockStyle.Fill,
+                    TextAlign = ContentAlignment.MiddleCenter, ForeColor = C_TextDim }, index, 0);
+                var value = new Label { AutoEllipsis = true, Dock = DockStyle.Fill, Font = UIFonts.Bold(15),
+                    TextAlign = ContentAlignment.MiddleCenter, ForeColor = ink };
+                readings.Controls.Add(value, index, 1);
+                return value;
+            }
+            _lblSessionUp = Add(0, T("本次上传", "Session upload"), C_Up);
+            _lblSessionDown = Add(1, T("本次下载", "Session download"), C_Down);
+            _lblTodayUp = Add(2, T("今日上传", "Today’s upload"), C_Up);
+            _lblTodayDown = Add(3, T("今日下载", "Today’s download"), C_Down);
+            pnlDash.Controls.Add(readings);
             this.Controls.Add(pnlDash);
 
             // === 2. 视图切换栏 ===
@@ -130,7 +124,7 @@ namespace SlimMonitor
                 ForeColor = C_TextDim,
                 Location = new Point(S(20), S(18)),
                 AutoSize = true,
-                Font = new Font("Microsoft YaHei UI", 9)
+                Font = UIFonts.Regular(9)
             });
 
             int btnX = S(140);
@@ -148,11 +142,24 @@ namespace SlimMonitor
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleRight,
                 ForeColor = C_TextMain,
-                Font = new Font("Segoe UI", 10, FontStyle.Bold),
+                Font = UIFonts.Bold(10),
                 Padding = new Padding(0, 0, S(25), 0),
                 Text = "Loading..."
             };
-            pnlBottom.Controls.Add(_lblListSummary);
+            var export = new LiteButton(LanguageManager.T("Editor.ExportLog")) { Location = new Point(S(12), S(5)) };
+            export.Click += (_, _) => ExportTraffic();
+            var clear = new LiteButton(LanguageManager.T("Editor.ClearLog")) { Location = new Point(S(102), S(5)) };
+            clear.Click += (_, _) =>
+            {
+                if (MessageBox.Show(this, LanguageManager.T("Editor.ClearTraffic"), Text, MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                TrafficLogger.ClearHistory();
+                LoadGridData(_currentMode);
+                UpdateRealtimeStats();
+            };
+            var actions = new FlowLayoutPanel { Dock = DockStyle.Left, Width = S(210), Padding = new Padding(S(9), S(2), 0, 0) };
+            actions.Controls.AddRange([export, clear]);
+            pnlBottom.Controls.AddRange([_lblListSummary, actions]);
             this.Controls.Add(pnlBottom);
 
             // === 4. 列表 ===
@@ -177,7 +184,7 @@ namespace SlimMonitor
 
             _grid.ColumnHeadersDefaultCellStyle.BackColor = C_Header;
             _grid.ColumnHeadersDefaultCellStyle.ForeColor = C_TextDim;
-            _grid.ColumnHeadersDefaultCellStyle.Font = new Font("Microsoft YaHei UI", 10, FontStyle.Regular);
+            _grid.ColumnHeadersDefaultCellStyle.Font = UIFonts.Bold(10);
             _grid.ColumnHeadersDefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
             _grid.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None;
 
@@ -185,7 +192,7 @@ namespace SlimMonitor
             _grid.DefaultCellStyle.ForeColor = C_TextMain;
             _grid.DefaultCellStyle.SelectionBackColor = UIColors.NavSelected;
             _grid.DefaultCellStyle.SelectionForeColor = C_TextMain;
-            _grid.DefaultCellStyle.Font = new Font("Segoe UI", 10);
+            _grid.DefaultCellStyle.Font = UIFonts.Regular(10);
             _grid.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
             _grid.RowTemplate.Height = S(36);
 
@@ -216,7 +223,7 @@ namespace SlimMonitor
         }
 
         // ★★★ 新增：自定义排序方法 ★★★
-        private void Grid_SortCompare(object sender, DataGridViewSortCompareEventArgs e)
+        private void Grid_SortCompare(object? sender, DataGridViewSortCompareEventArgs e)
         {
             // 1. 获取两行的 Tag 数据 (long数组)
             // Tag: [0]=Total, [1]=Max, [2]=Up, [3]=Down
@@ -256,17 +263,18 @@ namespace SlimMonitor
             e.Handled = true; // 告诉系统：我排完了，你别管了
         }
 
-        private void CreateDirectDash(Panel p, int startX, string title, out Label lblUp, out Label lblDown)
+        private void ExportTraffic()
         {
-            p.Controls.Add(new Label { Text = title, ForeColor = C_TextDim, Location = new Point(startX, S(15)), AutoSize = true, Font = new Font("Microsoft YaHei UI", 9) });
-            lblUp = new Label { Text = "0 KB", ForeColor = C_Up, Location = new Point(startX, S(45)), AutoSize = true, Font = new Font("Segoe UI", 16, FontStyle.Bold) };
-            p.Controls.Add(lblUp);
-            p.Controls.Add(new Label { Text = T("↑ 上传", "Upload"), ForeColor = C_Up, Location = new Point(startX + S(2), S(85)), AutoSize = true, Font = new Font("Microsoft YaHei UI", 9) });
-
-            int downX = startX + S(165);
-            lblDown = new Label { Text = "0 KB", ForeColor = C_Down, Location = new Point(downX, S(45)), AutoSize = true, Font = new Font("Segoe UI", 16, FontStyle.Bold) };
-            p.Controls.Add(lblDown);
-            p.Controls.Add(new Label { Text = T("↓ 下载", "Download"), ForeColor = C_Down, Location = new Point(downX + S(2), S(85)), AutoSize = true, Font = new Font("Microsoft YaHei UI", 9) });
+            using var dialog = new SaveFileDialog { FileName = $"Traffic-{DateTime.Today:yyyy-MM-dd}.csv", Filter = "CSV (*.csv)|*.csv" };
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            try
+            {
+                var rows = AggregateData(TrafficLogger.Snapshot(), _currentMode);
+                File.WriteAllLines(dialog.FileName, rows.Select(row => $"{row.DateLabel},{row.Upload},{row.Download},{row.Total}")
+                    .Prepend(T("日期,上传 (B),下载 (B),总计 (B)", "Period,Upload (B),Download (B),Total (B)")), new System.Text.UTF8Encoding(true));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            { MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         }
 
         private Button CreateBtn(Panel p, string txt, ref int x)
@@ -280,7 +288,7 @@ namespace SlimMonitor
                 BackColor = C_Back,
                 ForeColor = C_TextDim,
                 Cursor = Cursors.Hand,
-                Font = new Font("Microsoft YaHei UI", 9)
+                Font = UIFonts.Regular(9)
             };
             btn.FlatAppearance.BorderSize = 0;
             btn.Click += (s, e) => SwitchView(_viewButtons.FirstOrDefault(kv => kv.Value == s).Key);
@@ -291,6 +299,11 @@ namespace SlimMonitor
 
         private void UpdateRealtimeStats()
         {
+            if (_shownDay != DateTime.Today)
+            {
+                _shownDay = DateTime.Today;
+                LoadGridData(_currentMode);
+            }
             _lblSessionUp.Text = MetricUtils.FormatDataSize(_cfg.SessionUploadBytes);
             _lblSessionDown.Text = MetricUtils.FormatDataSize(_cfg.SessionDownloadBytes);
             var today = TrafficLogger.GetTodayStats();
@@ -313,7 +326,7 @@ namespace SlimMonitor
         private void LoadGridData(HistoryViewMode mode)
         {
             _grid.Rows.Clear();
-            var raw = TrafficLogger.Data.History;
+            var raw = TrafficLogger.Snapshot();
             if (raw == null || raw.Count == 0)
             {
                 _lblListSummary.Text = T("暂无历史数据", "No Data");
@@ -321,7 +334,8 @@ namespace SlimMonitor
             }
 
             var list = AggregateData(raw, mode);
-            long maxTotal = list.Any() ? list.Max(x => x.Total) : 1;
+            if (list.Count == 0) { _lblListSummary.Text = T("暂无历史数据", "No Data"); return; }
+            long maxTotal = list.Max(x => x.Total);
             if (maxTotal == 0) maxTotal = 1;
 
             double avg = list.Average(x => x.Total);
@@ -362,7 +376,7 @@ namespace SlimMonitor
             _lblListSummary.Text = $"{T("总计", "Total")}   {MetricUtils.FormatDataSize(sumUp + sumDown)}      ↑ {MetricUtils.FormatDataSize(sumUp)}      ↓ {MetricUtils.FormatDataSize(sumDown)}";
         }
 
-        private void Grid_CellPainting(object sender, DataGridViewCellPaintingEventArgs e)
+        private void Grid_CellPainting(object? sender, DataGridViewCellPaintingEventArgs e)
         {
             if (e.ColumnIndex == 4 && e.RowIndex >= 0)
             {
@@ -371,15 +385,13 @@ namespace SlimMonitor
                 if (row.Tag is long[] stats)
                 {
                     long total = stats[0], max = stats[1], up = stats[2];
-                    if (max > 0)
+                    if (max > 0 && e.Graphics != null)
                     {
                         Rectangle r = e.CellBounds;
                         r.Inflate(-S(14), -(r.Height - S(7)) / 2);
                         using (var brushBg = new SolidBrush(C_BarBg)) e.Graphics.FillRectangle(brushBg, r);
 
-                        double sqrtTotal = Math.Sqrt(total);
-                        double sqrtMax = Math.Sqrt(max);
-                        float pctTotal = (float)(sqrtTotal / sqrtMax);
+                        float pctTotal = Math.Clamp((float)total / Math.Max(1, max), 0, 1);
 
                         int wTotal = (int)(r.Width * pctTotal);
                         if (wTotal < 4 && pctTotal > 0) wTotal = 4;
@@ -402,7 +414,7 @@ namespace SlimMonitor
 
         private List<DisplayItem> AggregateData(Dictionary<string, DailyRecord> raw, HistoryViewMode mode)
         {
-            var source = raw.Select(x => { DateTime.TryParse(x.Key, out var d); return new { D = d, V = x.Value }; }).Where(x => x.D != DateTime.MinValue).ToList();
+            var source = raw.Select(x => { DateTime.TryParseExact(x.Key, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d); return new { D = d, V = x.Value }; }).Where(x => x.D != DateTime.MinValue).ToList();
             return source.GroupBy(x => GetKey(x.D, mode))
                 .Select(g => new DisplayItem
                 {
@@ -414,17 +426,17 @@ namespace SlimMonitor
                 .OrderByDescending(x => x.SortDate).ToList();
         }
 
-        private string GetKey(DateTime d, HistoryViewMode m) => m switch
+        internal static string GetKey(DateTime d, HistoryViewMode m) => m switch
         {
             HistoryViewMode.Daily => d.ToString("yyyy-MM-dd"),
-            HistoryViewMode.Weekly => $"{d.Year}-W{CultureInfo.CurrentCulture.Calendar.GetWeekOfYear(d, CalendarWeekRule.FirstDay, DayOfWeek.Monday):00}",
+            HistoryViewMode.Weekly => $"{ISOWeek.GetYear(d)}-W{ISOWeek.GetWeekOfYear(d):00}",
             HistoryViewMode.Monthly => d.ToString("yyyy-MM"),
             HistoryViewMode.Quarterly => $"{d.Year}-Q{(d.Month - 1) / 3 + 1}",
             HistoryViewMode.Yearly => d.ToString("yyyy"),
             _ => d.ToString("yyyy-MM-dd")
         };
 
-        private class DisplayItem { public string DateLabel; public DateTime SortDate; public long Upload; public long Download; public long Total => Upload + Download; }
+        private class DisplayItem { public string DateLabel = ""; public DateTime SortDate; public long Upload; public long Download; public long Total => Upload + Download; }
 
         protected override void OnFormClosed(FormClosedEventArgs e) 
         { 

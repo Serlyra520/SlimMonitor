@@ -42,6 +42,48 @@ namespace SlimMonitor
             if (_legacyHorizontal) { UseCanvas = false; AutoHorizontal = true; }
             CanvasPresets ??= new();
             if (ActivePreset == null || !CanvasPresets.ContainsKey(ActivePreset)) ActivePreset = "";
+            Normalize();
+        }
+
+        internal void Normalize()
+        {
+            RefreshMs = Math.Clamp(RefreshMs, 100, 60000);
+            Opacity = double.IsFinite(Opacity) ? Math.Clamp(Opacity, .1, 1) : .95;
+            UIScale = double.IsFinite(UIScale) ? Math.Clamp(UIScale, .5, 2) : 1;
+            AnimationSpeed = Math.Clamp(AnimationSpeed, .01, 1);
+            LogSizeMB = Math.Clamp(LogSizeMB, 1, 4096);
+            LogMinutes = Math.Clamp(LogMinutes, 1, 43200);
+            LogIntervalSeconds = Math.Clamp(LogIntervalSeconds, 1, 3600);
+            OverlayRecoverySeconds = Math.Clamp(OverlayRecoverySeconds, 0, 60);
+            BarHeight = Math.Clamp(BarHeight, 0, 16);
+            PanelWidth = Math.Clamp(PanelWidth, 120, 1600);
+            AlertTempThreshold = Math.Clamp(AlertTempThreshold, 30, 125);
+            TaskbarFontSize = float.IsFinite(TaskbarFontSize) ? Math.Clamp(TaskbarFontSize, 6, 40) : DEFAULT_TB_SIZE_BOLD;
+            TaskbarItemSpacing = Math.Clamp(TaskbarItemSpacing, 0, 128);
+            TaskbarInnerSpacing = Math.Clamp(TaskbarInnerSpacing, 0, 128);
+            TaskbarVerticalPadding = Math.Clamp(TaskbarVerticalPadding, 0, 32);
+            HorizontalItemSpacing = Math.Clamp(HorizontalItemSpacing, 0, 128);
+            HorizontalInnerSpacing = Math.Clamp(HorizontalInnerSpacing, 0, 128);
+            TaskbarManualOffset = Math.Clamp(TaskbarManualOffset, -8192, 8192);
+            Thresholds ??= new();
+            Thresholds.Normalize();
+            CanvasPresets ??= new();
+            TaskbarMonitorDevice ??= "";
+            PreferredNetwork ??= "";
+            PreferredDisk ??= "";
+            PreferredGpu ??= "";
+            PreferredCpuFan ??= "";
+            PreferredCaseFan ??= "";
+            PreferredCpuPump ??= "";
+            PreferredMoboTemp ??= "";
+            HardwareCalibration.Normalize(this);
+            static string ColorOr(string? value, string fallback) =>
+                value is { Length: 7 } && value.StartsWith('#') && value.AsSpan(1).IndexOfAnyExcept("0123456789ABCDEFabcdef") < 0 ? value : fallback;
+            TaskbarColorBg = ColorOr(TaskbarColorBg, "#D2D2D2");
+            TaskbarColorLabel = ColorOr(TaskbarColorLabel, "#141414");
+            TaskbarColorSafe = ColorOr(TaskbarColorSafe, "#008040");
+            TaskbarColorWarn = ColorOr(TaskbarColorWarn, "#B57500");
+            TaskbarColorCrit = ColorOr(TaskbarColorCrit, "#C03030");
             VerticalColumns = Math.Clamp(VerticalColumns, 1, 4);
             HorizontalColumns = Math.Clamp(HorizontalColumns, 0, 12);
         }
@@ -187,11 +229,11 @@ namespace SlimMonitor
 
         public ThresholdsSet Thresholds { get; set; } = new ThresholdsSet();
 
-        [JsonIgnore] public DateTime LastAlertTime { get; set; } = DateTime.MinValue;
+
         [JsonIgnore] public long SessionUploadBytes { get; set; } = 0;
         [JsonIgnore] public long SessionDownloadBytes { get; set; } = 0;
         internal bool MaxRecordsChanged;
-        [JsonIgnore] public DateTime LastAutoSaveTime { get; set; } = DateTime.MinValue;
+        internal long LastAutoSaveTick = -30000;
 
         public Dictionary<string, string> GroupAliases { get; set; } = new Dictionary<string, string>();
         public List<MonitorItemConfig> MonitorItems { get; set; } = new List<MonitorItemConfig>();
@@ -211,27 +253,31 @@ namespace SlimMonitor
         }
 
         // ★★★ 优化 2：全局单例引用 ★★★
-        private static Settings _instance;
+        private static Settings? _instance;
 
         // ★★★ 优化 3：改造 Load 方法为单例模式 ★★★
+        private static readonly object LoadGate = new();
         public static Settings Load(bool forceReload = false)
         {
-            // 如果单例已存在且不强制刷新，直接返回内存对象 (0 IO, 0 GC)
-            if (_instance != null && !forceReload) return _instance;
-
-            // 委托给 SettingsHelper 加载
-            _instance = SettingsHelper.Load(forceReload);
-            
-
-            return _instance;
+            lock (LoadGate)
+            {
+                if (_instance == null || forceReload) _instance = SettingsHelper.Load(forceReload);
+                return _instance;
+            }
         }
 
         // Helper method to get taskbar style moved to SettingsHelper
 
         public Settings DeepClone()
         {
-            var json = System.Text.Json.JsonSerializer.Serialize(this);
-            return System.Text.Json.JsonSerializer.Deserialize<Settings>(json) ?? new Settings();
+            var copy = (Settings)MemberwiseClone();
+            copy.MonitorItems = MonitorItems.Select(item => item.Copy()).ToList();
+            copy.CanvasPresets = CanvasPresets.ToDictionary(entry => entry.Key, entry => entry.Value.Copy());
+            copy.DefaultCanvas = DefaultCanvas.Copy();
+            copy.GroupAliases = new(GroupAliases);
+            copy.ManualLimits = new(ManualLimits);
+            copy.Thresholds = Thresholds.Copy();
+            return copy;
         }
     }
 
@@ -239,9 +285,10 @@ namespace SlimMonitor
     {
         // ★★★ 核心优化：使用字符串驻留池解决内存浪费 ★★★
         private string _key = "";
+        internal MonitorItemConfig Copy() => (MonitorItemConfig)MemberwiseClone();
 
         // 极简缓存：复用首个实例作为原型 (0 GC)
-        private static readonly ConcurrentDictionary<string, MonitorItemConfig> _protoCache = new ConcurrentDictionary<string, MonitorItemConfig>();
+        private static readonly ConcurrentDictionary<string, (string CachedItemsKey, string CachedUIGroup, string CachedGroupsKey)> _protoCache = new();
 
         // [Optimization] Cache keys to avoid string concatenation in hot paths
         [JsonIgnore] public string CachedUIGroup { get; private set; } = "";
@@ -277,7 +324,7 @@ namespace SlimMonitor
                 CachedGroupsKey = UIUtils.Intern("Groups." + CachedUIGroup);
                 
                 // 存入缓存
-                if (!k.StartsWith("EXT.")) _protoCache[k] = this;
+                if (!k.StartsWith("EXT.", StringComparison.Ordinal)) _protoCache[k] = (CachedItemsKey, CachedUIGroup, CachedGroupsKey);
             }
         }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -305,46 +352,52 @@ namespace SlimMonitor
         // 所有界面（主界面、设置页、菜单）都统一调用这个属性来决定它属于哪个组
         // 从而避免了在 UI 代码里到处写 if else
         [JsonIgnore]
-        public string UIGroup 
-        {
-            get 
-            {
-                // [Optimization] Return cached value if available
-                if (!string.IsNullOrEmpty(CachedUIGroup)) return CachedUIGroup;
-
-                // Fallback for uninitialized state (should be rare)
-                if (Key == "MEM.Load" || 
-                    Key == "MOBO.Temp" || 
-                    Key == "DISK.Temp" || 
-                    Key == "CASE.Fan"|| 
-                    Key == "FPS") 
-                { 
-                    return "HOST"; 
-                } 
-                
-                if (Key.StartsWith("DASH."))
-                {
-                    return "DASH";
-                }
-
-                return Key.Split('.')[0]; 
-            }
-        }
+        public string UIGroup => CachedUIGroup;
     }
 
     public class ThresholdsSet
     {
+        internal void Normalize()
+        {
+            Load = Valid(Load, 60, 85, 100);
+            Temp = Valid(Temp, 50, 70, 150);
+            Battery ??= new() { Warn = 60, Crit = 20 };
+            Battery.Warn = Math.Clamp(Battery.Warn, 0, 100);
+            Battery.Crit = Math.Clamp(Battery.Crit, 0, Battery.Warn);
+            DiskIOMB = Valid(DiskIOMB, 2, 8);
+            NetUpMB = Valid(NetUpMB, 1, 2);
+            NetDownMB = Valid(NetDownMB, 2, 8);
+            DataUpMB = Valid(DataUpMB, 512, 1024);
+            DataDownMB = Valid(DataDownMB, 2048, 5120);
+
+            static ValueRange Valid(ValueRange? range, double warn, double crit, double max = 1e12)
+            {
+                if (range == null || !double.IsFinite(range.Warn) || !double.IsFinite(range.Crit))
+                    return new ValueRange { Warn = warn, Crit = crit };
+                range.Warn = Math.Clamp(range.Warn, 0, max);
+                range.Crit = Math.Clamp(range.Crit, range.Warn, max);
+                return range;
+            }
+        }
+
+        internal ThresholdsSet Copy() => new()
+        {
+            Load = Load.Copy(), Temp = Temp.Copy(), Battery = Battery.Copy(), DiskIOMB = DiskIOMB.Copy(), NetUpMB = NetUpMB.Copy(),
+            NetDownMB = NetDownMB.Copy(), DataUpMB = DataUpMB.Copy(), DataDownMB = DataDownMB.Copy()
+        };
+        public ValueRange Battery { get; set; } = new() { Warn = 60, Crit = 20 };
         public ValueRange Load { get; set; } = new ValueRange { Warn = 60, Crit = 85 };
         public ValueRange Temp { get; set; } = new ValueRange { Warn = 50, Crit = 70 };
         public ValueRange DiskIOMB { get; set; } = new ValueRange { Warn = 2, Crit = 8 };
         public ValueRange NetUpMB { get; set; } = new ValueRange { Warn = 1, Crit = 2 };
         public ValueRange NetDownMB { get; set; } = new ValueRange { Warn = 2, Crit = 8 };
         public ValueRange DataUpMB { get; set; } = new ValueRange { Warn = 512, Crit = 1024 };
-        public ValueRange DataDownMB { get; set; } = new ValueRange { Warn = 2048, Crit = 5096 };
+        public ValueRange DataDownMB { get; set; } = new ValueRange { Warn = 2048, Crit = 5120 };
     }
 
     public class ValueRange
     {
+        internal ValueRange Copy() => (ValueRange)MemberwiseClone();
         public double Warn { get; set; } = 0;
         public double Crit { get; set; } = 0;
     }

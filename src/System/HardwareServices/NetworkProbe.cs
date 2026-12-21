@@ -26,12 +26,19 @@ internal sealed class NetworkProbe
             _pending = null;
         }
         long now = Environment.TickCount64;
-        if (_pending != null || now < _next || !IPAddress.TryParse(target, out var ip)) return;
+        if (_pending != null || now < _next || !ValidTarget(target)) return;
         _next = now + 2000;
-        _pending = Measure(ip);
+        _pending = Measure(target);
     }
 
-    private static async Task<long?> Measure(IPAddress address)
+    internal static bool ValidTarget(string target)
+    {
+        if (IPAddress.TryParse(target, out var ip))
+            return !ip.Equals(IPAddress.Any) && !ip.Equals(IPAddress.IPv6Any) && !ip.Equals(IPAddress.Broadcast) && !ip.IsIPv6Multicast;
+        return target.Length <= 253 && Uri.CheckHostName(target) == UriHostNameType.Dns;
+    }
+
+    private static async Task<long?> Measure(string address)
     {
         try
         {
@@ -39,6 +46,6 @@ internal sealed class NetworkProbe
             var reply = await ping.SendPingAsync(address, 1500).ConfigureAwait(false);
             return reply.Status == IPStatus.Success ? reply.RoundtripTime : null;
         }
-        catch (Exception e) when (e is PingException or InvalidOperationException or ArgumentException) { return null; }
+        catch (Exception e) when (e is PingException or InvalidOperationException or ArgumentException or System.Net.Sockets.SocketException) { return null; }
     }
 }

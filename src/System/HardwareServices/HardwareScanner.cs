@@ -1,230 +1,99 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using LibreHardwareMonitor.Hardware;
 
-namespace SlimMonitor.src.SystemServices
+namespace SlimMonitor.src.SystemServices;
+
+// 仅在展开来源列表或重新建图时调用，由调用方持有硬件锁。
+public static class HardwareScanner
 {
-    /// <summary>
-    /// 硬件扫描器：负责硬件的发现、列举和命名逻辑 (主要服务于 UI 设置)
-    /// </summary>
-    public static class HardwareScanner
+    public sealed record Option(string Label, string Value, string Name);
+
+    internal static bool Automatic(string? value) => string.IsNullOrWhiteSpace(value)
+        || value.Equals("Auto", StringComparison.OrdinalIgnoreCase) || value is "自动" or "自动选择";
+
+    public static bool IsGpuHardware(IHardware hw) =>
+        hw.HardwareType is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel;
+
+    internal static string Id(IHardware hw) => hw.Identifier?.ToString() ?? hw.Name;
+
+    internal static bool Matches(IHardware hw, string value) =>
+        !Automatic(value) && (Id(hw).Equals(value, StringComparison.OrdinalIgnoreCase)
+            || hw.Name.Equals(value, StringComparison.OrdinalIgnoreCase));
+
+    internal static IHardware? Find(IComputer computer, string value, Func<IHardware, bool> filter)
     {
-        private static List<string>? _cachedFanList = null;
-        private static List<string>? _cachedNetworkList = null;
-        private static List<string>? _cachedDiskList = null;
-        private static List<GpuOption>? _cachedGpuOptions = null;
-        private static List<string>? _cachedMoboTempList = null;
-
-        public sealed class GpuOption
+        if (Automatic(value)) return null;
+        IHardware? match = null;
+        int count = 0;
+        foreach (var hw in computer.Hardware)
         {
-            public string Label { get; set; } = "";
-            public string Value { get; set; } = "";
-            public string Name { get; set; } = "";
+            if (!filter(hw)) continue;
+            if (Id(hw).Equals(value, StringComparison.OrdinalIgnoreCase)) return hw;
+            if (!hw.Name.Equals(value, StringComparison.OrdinalIgnoreCase)) continue;
+            match = hw;
+            count++;
         }
+        return count == 1 ? match : null;
+    }
 
-        /// <summary>
-        /// 清除所有扫描缓存
-        /// </summary>
-        public static void ClearCache()
-        {
-            _cachedFanList = null;
-            _cachedNetworkList = null;
-            _cachedDiskList = null;
-            _cachedGpuOptions = null;
-            _cachedMoboTempList = null;
-        }
+    public static IHardware? FindGpuByConfig(IComputer computer, string value) => Find(computer, value, IsGpuHardware);
 
-        /// <summary>
-        /// 智能命名：将传感器与其所属硬件结合命名，并处理 SuperIO 芯片名的替换
-        /// </summary>
-        public static string GenerateSmartName(ISensor sensor, IHardware hardware, IComputer computer)
+    internal static List<Option> Devices(IComputer computer, Func<IHardware, bool> filter) =>
+        Options(computer.Hardware.Where(filter).Select(hw => new Option(hw.Name, Id(hw), hw.Name)));
+
+    private static List<Option> Options(IEnumerable<Option> source) => source
+        .GroupBy(o => o.Name, StringComparer.OrdinalIgnoreCase)
+        .SelectMany(group => group.Count() == 1 ? group.AsEnumerable() :
+            group.OrderBy(o => o.Value, StringComparer.OrdinalIgnoreCase)
+                .Select((o, index) => o with { Label = $"{o.Label} #{index + 1}" }))
+        .OrderBy(o => o.Label).ToList();
+
+    internal static string SensorId(ISensor sensor) => sensor.Identifier.ToString();
+    internal static string Label(ISensor sensor, IComputer pc)
+    {
+        var hw = sensor.Hardware;
+        var name = hw.HardwareType == HardwareType.SuperIO
+            ? pc.Hardware.FirstOrDefault(h => h.HardwareType == HardwareType.Motherboard)?.Name ?? hw.Name
+            : hw.Name;
+        return $"{sensor.Name} [{name}]";
+    }
+
+    internal static IEnumerable<ISensor> BoardSensors(IHardware hw, SensorType type, bool refresh = false)
+    {
+        if (!IsGpuHardware(hw) && hw.HardwareType is not (HardwareType.Cpu or HardwareType.Storage or
+            HardwareType.Memory or HardwareType.Network))
         {
-            string hwName = hardware.Name;
-            // 如果是 SuperIO，尝试替换为主板名
-            if (hardware.HardwareType == HardwareType.SuperIO)
+            if (refresh)
             {
-                var mobo = computer.Hardware.FirstOrDefault(h => h.HardwareType == HardwareType.Motherboard);
-                if (mobo != null) hwName = mobo.Name;
+                try { hw.Update(); }
+                catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); }
             }
-            return $"{sensor.Name} [{hwName}]";
+            foreach (var sensor in hw.Sensors)
+                if (sensor.SensorType == type) yield return sensor;
         }
+        foreach (var child in hw.SubHardware)
+            foreach (var sensor in BoardSensors(child, type, refresh)) yield return sensor;
+    }
 
-        /// <summary>
-        /// 列出所有网卡名称
-        /// </summary>
-        public static List<string> ListAllNetworks(IComputer computer)
+    internal static List<Option> BoardOptions(IComputer pc, SensorType type) =>
+        Options(pc.Hardware.SelectMany(hw => BoardSensors(hw, type)).Select(s =>
+            new Option(Label(s, pc), SensorId(s), Label(s, pc))));
+
+    internal static ISensor? Resolve(IEnumerable<ISensor> sensors, IComputer pc, string value)
+    {
+        if (Automatic(value)) return null;
+        ISensor? found = null;
+        int count = 0;
+        foreach (var sensor in sensors)
         {
-            if (_cachedNetworkList != null && _cachedNetworkList.Count > 0)
-                return _cachedNetworkList.ToList();
-
-            var list = computer.Hardware
-                .Where(h => h.HardwareType == HardwareType.Network)
-                .Select(h => h.Name).Distinct().ToList();
-
-            if (list.Count > 0) _cachedNetworkList = list;
-            return list.ToList();
-        }
-
-        /// <summary>
-        /// 列出所有硬盘名称
-        /// </summary>
-        public static List<string> ListAllDisks(IComputer computer)
-        {
-            if (_cachedDiskList != null && _cachedDiskList.Count > 0)
-                return _cachedDiskList.ToList();
-
-            var list = computer.Hardware
-                .Where(h => h.HardwareType == HardwareType.Storage)
-                .Select(h => h.Name).Distinct().ToList();
-
-            if (list.Count > 0) _cachedDiskList = list;
-            return list.ToList();
-        }
-
-        /// <summary>
-        /// 列出所有显卡选项，Value 使用硬件 Identifier，避免同型号多显卡被合并。
-        /// </summary>
-        public static List<GpuOption> ListAllGpuOptions(IComputer computer)
-        {
-            if (_cachedGpuOptions != null && _cachedGpuOptions.Count > 0)
-                return CloneGpuOptions(_cachedGpuOptions);
-
-            var gpus = computer.Hardware.Where(IsGpuHardware).ToList();
-            var nameCounts = gpus
-                .GroupBy(h => h.Name, StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
-            var nameIndexes = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            var list = new List<GpuOption>();
-
-            foreach (var gpu in gpus)
+            if (string.Equals(SensorId(sensor), value, StringComparison.OrdinalIgnoreCase)) return sensor;
+            // 直接比较旧版完整名称，方括号可能本身就是传感器名的一部分。
+            if (value == Label(sensor, pc) || value == sensor.Name ||
+                value == $"{sensor.Name} [{sensor.Hardware.Name}]" || value == $"[{sensor.Hardware.Name}] {sensor.Name}")
             {
-                string name = gpu.Name ?? "";
-                nameIndexes.TryGetValue(name, out int currentIndex);
-                currentIndex++;
-                nameIndexes[name] = currentIndex;
-
-                bool duplicatedName = nameCounts.TryGetValue(name, out int count) && count > 1;
-                string label = duplicatedName ? $"{name} #{currentIndex}" : name;
-
-                list.Add(new GpuOption
-                {
-                    Label = label,
-                    Value = GetHardwareValue(gpu),
-                    Name = name
-                });
+                found = sensor;
+                count++;
             }
-
-            if (list.Count > 0) _cachedGpuOptions = CloneGpuOptions(list);
-            return CloneGpuOptions(list);
         }
-
-        public static IHardware? FindGpuByConfig(IComputer computer, string configValue)
-        {
-            if (string.IsNullOrWhiteSpace(configValue)) return null;
-
-            var gpus = computer.Hardware.Where(IsGpuHardware).ToList();
-            var byIdentifier = gpus.FirstOrDefault(h =>
-                string.Equals(GetHardwareValue(h), configValue, StringComparison.OrdinalIgnoreCase));
-            if (byIdentifier != null) return byIdentifier;
-
-            // 兼容旧配置：旧版本保存的是显卡名。若同名多卡，旧值无法唯一定位，交给自动模式。
-            var byName = gpus.Where(h => string.Equals(h.Name, configValue, StringComparison.OrdinalIgnoreCase)).ToList();
-            return byName.Count == 1 ? byName[0] : null;
-        }
-
-        public static bool IsGpuHardware(IHardware hw)
-        {
-            return hw.HardwareType == HardwareType.GpuNvidia ||
-                   hw.HardwareType == HardwareType.GpuAmd ||
-                   hw.HardwareType == HardwareType.GpuIntel;
-        }
-
-        private static string GetHardwareValue(IHardware hardware)
-        {
-            string identifier = hardware.Identifier?.ToString() ?? "";
-            return string.IsNullOrWhiteSpace(identifier) ? (hardware.Name ?? "") : identifier;
-        }
-
-        private static List<GpuOption> CloneGpuOptions(List<GpuOption> source)
-        {
-            return source
-                .Select(x => new GpuOption { Label = x.Label, Value = x.Value, Name = x.Name })
-                .ToList();
-        }
-
-        /// <summary>
-        /// 列出所有风扇传感器 (排除 CPU/GPU 等核心自带风扇，主要针对主板/机箱风扇)
-        /// </summary>
-        public static List<string> ListAllFans(IComputer computer, object syncLock)
-        {
-            if (_cachedFanList != null && _cachedFanList.Count > 0)
-                return _cachedFanList.ToList();
-
-            var list = new List<string>();
-            lock (syncLock)
-            {
-                void Scan(IHardware hw)
-                {
-                    bool isExcluded = hw.HardwareType == HardwareType.GpuNvidia || hw.HardwareType == HardwareType.GpuAmd ||
-                                      hw.HardwareType == HardwareType.GpuIntel || hw.HardwareType == HardwareType.Cpu ||
-                                      hw.HardwareType == HardwareType.Storage || hw.HardwareType == HardwareType.Memory ||
-                                      hw.HardwareType == HardwareType.Network;
-
-                    if (!isExcluded)
-                    {
-                        foreach (var s in hw.Sensors)
-                        {
-                            if (s.SensorType == SensorType.Fan) 
-                                list.Add(GenerateSmartName(s, hw, computer));
-                        }
-                    }
-                    foreach (var sub in hw.SubHardware) Scan(sub);
-                }
-                foreach (var hw in computer.Hardware) Scan(hw);
-            }
-
-            list.Sort();
-            var final = list.Distinct().ToList();
-            if (final.Count > 0) _cachedFanList = final;
-            return final.ToList();
-        }
-
-        /// <summary>
-        /// 列出所有适合作为主板/系统温度的传感器
-        /// </summary>
-        public static List<string> ListAllMoboTemps(IComputer computer, object syncLock)
-        {
-            if (_cachedMoboTempList != null && _cachedMoboTempList.Count > 0)
-                return _cachedMoboTempList.ToList();
-
-            var list = new List<string>();
-            lock (syncLock)
-            {
-                void Scan(IHardware hw)
-                {
-                    bool isExcluded = hw.HardwareType == HardwareType.Cpu || hw.HardwareType == HardwareType.GpuNvidia ||
-                                      hw.HardwareType == HardwareType.GpuAmd || hw.HardwareType == HardwareType.GpuIntel ||
-                                      hw.HardwareType == HardwareType.Storage || hw.HardwareType == HardwareType.Memory ||
-                                      hw.HardwareType == HardwareType.Network;
-
-                    if (!isExcluded)
-                    {
-                        foreach (var s in hw.Sensors)
-                        {
-                            if (s.SensorType == SensorType.Temperature) 
-                                list.Add(GenerateSmartName(s, hw, computer));
-                        }
-                    }
-                    foreach (var sub in hw.SubHardware) Scan(sub);
-                }
-                foreach (var hw in computer.Hardware) Scan(hw);
-            }
-
-            list.Sort();
-            var final = list.Distinct().ToList();
-            if (final.Count > 0) _cachedMoboTempList = final;
-            return final.ToList();
-        }
+        return count == 1 ? found : null;
     }
 }

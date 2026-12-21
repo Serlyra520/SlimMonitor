@@ -14,10 +14,7 @@ namespace SlimMonitor
     {
         public static void Render(Graphics g, Theme t, List<Column> cols, int panelWidth)
         {
-            int panelHeight = (int)g.VisibleClipBounds.Height;
-
-            using (var bg = new SolidBrush(ThemeManager.ParseColor(t.Color.Background)))
-                g.FillRectangle(bg, new Rectangle(0, 0, panelWidth, panelHeight));
+            g.FillRectangle(UIUtils.GetBrush(t.Color.Background), g.VisibleClipBounds);
 
             foreach (var col in cols)
                 DrawColumn(g, col, t);

@@ -58,7 +58,10 @@ internal sealed class MetricPicker : UserControl
         var refresh = new LiteButton(T("Refresh"));
         refresh.Click += (_, _) => LoadSection(_section);
         _search.AccessibleName = T("Search");
-        _search.TextChanged += (_, _) => Filter();
+        var debounce = new System.Windows.Forms.Timer { Interval = 160 };
+        _search.TextChanged += (_, _) => { debounce.Stop(); debounce.Start(); };
+        debounce.Tick += (_, _) => { debounce.Stop(); Filter(); };
+        Disposed += (_, _) => debounce.Dispose();
         filter.Controls.AddRange([new EditorField(_search, 420), refresh]);
         var targetLabel = new Label { Text = T("Address"), AutoSize = true, Location = new Point(S(4), S(7)), ForeColor = UIColors.TextSub };
         _address.AccessibleName = T("Address");
@@ -178,11 +181,11 @@ internal sealed class MetricPicker : UserControl
     {
         _options.Clear();
         _options.Add(new ExtraMetric("Connections"));
-        if (IPAddress.TryParse(_address.Text.Trim(), out var ip) && !ip.Equals(IPAddress.Any) &&
-            !ip.Equals(IPAddress.IPv6Any) && !ip.Equals(IPAddress.Broadcast) && !ip.IsIPv6Multicast)
+        string target = _address.Text.Trim();
+        if (NetworkProbe.ValidTarget(target))
         {
             foreach (string kind in new[] { "Latency", "Loss" })
-                _options.Add(new ExtraMetric(kind, ip.ToString(), ip.ToString()));
+                _options.Add(new ExtraMetric(kind, target, target));
             _hint.Text = T("NetworkHint");
         }
         else _hint.Text = T("InvalidIP");

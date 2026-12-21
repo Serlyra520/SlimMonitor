@@ -8,10 +8,10 @@ namespace SlimMonitor.src.Core
     public static class LanguageManager
     {
         public static string CurrentLang { get; private set; } = "zh";
-        private static Dictionary<string, string> _texts = new();
+        private static volatile Dictionary<string, string> _texts = new();
 
         // ★★★ 1. 新增：用户自定义覆盖字典 ★★★
-        private static Dictionary<string, string> _overrides = new();
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _overrides = new();
 
         internal static string Normalize(string? language)
         {
@@ -38,7 +38,7 @@ namespace SlimMonitor.src.Core
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
             {
-                Console.WriteLine($"[LanguageManager] Load failed: {ex.Message}");
+                DiagnosticsLog.Write("Language", ex);
             }
         }
 
@@ -48,7 +48,7 @@ namespace SlimMonitor.src.Core
             if (string.IsNullOrEmpty(key)) return;
             if (string.IsNullOrEmpty(value))
             {
-                if (_overrides.ContainsKey(key)) _overrides.Remove(key);
+                if (_overrides.ContainsKey(key)) _overrides.TryRemove(key, out _);
             }
             else
             {
@@ -71,10 +71,10 @@ namespace SlimMonitor.src.Core
         public static string T(string key)         
         {
             // 1. 优先检查用户自定义覆盖
-            if (_overrides.TryGetValue(key, out var overrideVal)) return UIUtils.Intern(overrideVal);
+            if (_overrides.TryGetValue(key, out var overrideVal)) return overrideVal;
 
             // 2. 没有覆盖，就直接复用基础逻辑并驻留结果
-            return UIUtils.Intern(GetOriginal(key));
+            return GetOriginal(key);
         }
 
         // ★★★ 优化: Intern 驻留 Key 字符串，防止 Items.CPU.XXX 重复 ★★★
@@ -92,7 +92,7 @@ namespace SlimMonitor.src.Core
                 }
                 else
                 {
-                    dict[UIUtils.Intern(fullKey)] = prop.Value.GetString() ?? "";
+                    dict[UIUtils.Intern(fullKey)] = UIUtils.Intern(prop.Value.GetString() ?? "");
                 }
             }
             return dict;

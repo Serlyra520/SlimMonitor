@@ -1,9 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
-using System.IO;
 using System.Linq;
-using System.Threading.Tasks;
 using System.Windows.Forms;
 using SlimMonitor.src.Core;
 using SlimMonitor.src.Core.Actions;
@@ -267,7 +265,7 @@ namespace SlimMonitor.src.UI.Helpers
 
             _cfg.ScreenDevice = scr.DeviceName;
             _cfg.Position = new Point(_form.Left, _form.Top);
-            _cfg.Save();
+            _cfg.Save(background: true);
         }
 
         public void RestorePos()
@@ -276,7 +274,7 @@ namespace SlimMonitor.src.UI.Helpers
             var area = (saved ?? Screen.FromControl(_form)).WorkingArea;
             var pos = _cfg.Position;
             if (pos == new Point(-1, -1) || (saved == null && !area.IntersectsWith(new Rectangle(pos, _form.Size))))
-                pos = new Point(area.Right - _form.Width - 50, area.Top + (area.Height - _form.Height) / 2);
+                pos = new Point(area.Right - _form.Width - UIUtils.S(50), area.Top + (area.Height - _form.Height) / 2);
 
             CancelSlide();
             SetSafeLocation(area, pos.X, pos.Y);
@@ -316,18 +314,25 @@ namespace SlimMonitor.src.UI.Helpers
             try { Process.Start(new ProcessStartInfo("taskmgr") { UseShellExecute = true }); } catch { }
         }
 
-        public void OpenSettings()
+        public void OpenSettings(string? page = null)
         {
-            foreach (Form f in Application.OpenForms) { if (f is SettingsForm) { f.Activate(); return; } }
-            new SettingsForm(_cfg, _ui, (MainForm)_form).Show();
+            if (ActivateExisting<SettingsForm>()) return;
+            using var editor = new SettingsForm(_cfg, _ui, (MainForm)_form, page);
+            editor.ShowDialog(_form);
+        }
+
+        private static bool ActivateExisting<T>() where T : Form
+        {
+            if (Application.OpenForms.OfType<T>().FirstOrDefault() is not T existing) return false;
+            if (existing.WindowState == FormWindowState.Minimized) existing.WindowState = FormWindowState.Normal;
+            existing.Activate();
+            return true;
         }
 
         public void OpenTrafficHistory()
         {
-            foreach (Form f in Application.OpenForms) { if (f is TrafficHistoryForm) { f.Activate(); return; } }
-            new TrafficHistoryForm(_cfg).Show();
+            if (!ActivateExisting<TrafficHistoryForm>()) new TrafficHistoryForm(_cfg).Show();
         }
-
 
         // =================================================================
         public void Dispose()

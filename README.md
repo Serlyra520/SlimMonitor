@@ -71,6 +71,8 @@
 
 </details>
 
+[v0.2 核验与测试范围](https://github.com/Serlyra520/SlimMonitor/blob/v0.2/docs/reports/2026-12-21-v0.2.md)
+
 ## 版本更新
 
 默认每天自动检查一次本仓库的正式发布版。可在 **设置面板 → 硬件与系统** 关闭检查，或在 **关于 SlimMonitor** 中手动检查。发现新版后点击提示前往 GitHub，选择安装包自行更新。程序不会自动下载或运行安装包。

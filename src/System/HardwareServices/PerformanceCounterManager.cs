@@ -17,11 +17,16 @@ public sealed class PerformanceCounterManager : IDisposable
     private bool _disposed;
     private float? _load, _frequency;
 
-    public bool IsInitialized { get; private set; }
-    public float TotalMemoryGB { get; private set; }
+    public bool IsInitialized { get { lock (_gate) return !_disposed && _collected; } }
+    private float _totalMemory;
+    public float TotalMemoryGB { get { lock (_gate) return _totalMemory; } }
     private (float? Load, float? UsedGB) _memory;
-    internal bool MemoryReady => _memory.Load.HasValue;
-    internal bool DiskReady => _collected && _read != IntPtr.Zero && _write != IntPtr.Zero && _active != IntPtr.Zero;
+    internal bool MemoryReady { get { lock (_gate) return _memory.Load.HasValue; } }
+    private bool _primed;
+    internal bool DiskReady
+    {
+        get { lock (_gate) return _primed && Read(_read).HasValue && Read(_write).HasValue && Read(_active).HasValue; }
+    }
 
     private static float BaseFrequency()
     {
@@ -47,7 +52,6 @@ public sealed class PerformanceCounterManager : IDisposable
         lock (_gate)
         {
             if (_disposed) return;
-            IsInitialized = true;
             _memory = use && cfg.IsAnyEnabled("MEM.Load") ? ReadMemory() : default;
             _load = _frequency = null;
             if (requested != _enabled || (_retry != 0 && Environment.TickCount64 >= _retry))
@@ -86,6 +90,7 @@ public sealed class PerformanceCounterManager : IDisposable
                     _serverDown = Add(@"\SMB Server Shares(_Total)\Received Bytes/sec");
                 }
             }
+            _primed = _collected;
             _collected = _query != IntPtr.Zero && PdhCollectQueryData(_query) == 0;
             if (_collected)
             {
@@ -97,7 +102,7 @@ public sealed class PerformanceCounterManager : IDisposable
                     _frequency = IsValidCpuFrequency(actual) ? actual : ResolveCpuFrequency(Read(_nominal), Read(_percent), _baseFrequency);
                 }
             }
-            else if (_retry == 0 && _query != IntPtr.Zero) _retry = Environment.TickCount64 + 30000;
+            else if (_query != IntPtr.Zero) { CloseQuery(); _retry = Environment.TickCount64 + 30000; }
         }
     }
 
@@ -122,8 +127,8 @@ public sealed class PerformanceCounterManager : IDisposable
         }
     }
 
-    public float? GetCpuLoad() => _load;
-    public float? GetCpuFreq() => _frequency;
+    public float? GetCpuLoad() { lock (_gate) return _load; }
+    public float? GetCpuFreq() { lock (_gate) return _frequency; }
 
     private static float? ResolveCpuFrequency(float? processorFreq, float? percent, float registryFreq)
     {
@@ -149,18 +154,18 @@ public sealed class PerformanceCounterManager : IDisposable
                !float.IsInfinity(value.Value);
     }
 
-    public (float? Load, float? UsedGB) GetMemoryData() => _memory;
+    public (float? Load, float? UsedGB) GetMemoryData() { lock (_gate) return _memory; }
 
     private (float? Load, float? UsedGB) ReadMemory()
     {
         if (!SystemReadings.PhysicalMemory(out float total, out float used)) return (null, null);
-        TotalMemoryGB = total;
+        _totalMemory = total;
         return (used / total * 100, used);
     }
 
-    public float? GetDiskRead() => Read(_read);
-    public float? GetDiskWrite() => Read(_write);
-    public float? GetDiskActive() => Read(_active);
+    public float? GetDiskRead() { lock (_gate) return _primed ? Read(_read) : null; }
+    public float? GetDiskWrite() { lock (_gate) return _primed ? Read(_write) : null; }
+    public float? GetDiskActive() { lock (_gate) return _primed ? Read(_active) : null; }
 
     public (long UpBytes, long DownBytes) GetEstimatedSmbBytes(double seconds)
     {
@@ -175,7 +180,7 @@ public sealed class PerformanceCounterManager : IDisposable
         if (_query != IntPtr.Zero) PdhCloseQuery(_query);
         _query = _cpu = _cpuTime = _actual = _nominal = _percent = _read = _write = _active = IntPtr.Zero;
         _clientUp = _clientDown = _serverUp = _serverDown = IntPtr.Zero;
-        _collected = false;
+        _primed = _collected = false;
         _retry = 0;
     }
 

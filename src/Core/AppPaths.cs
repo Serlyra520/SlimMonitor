@@ -18,20 +18,27 @@ internal static class AppPaths
         if (!Directory.Exists(legacy)) return Directory.CreateDirectory(target).FullName;
 
         string staging = Directory.CreateDirectory(Path.Combine(local, $"SlimMonitor-{Guid.NewGuid():N}.tmp")).FullName;
-        foreach (string name in new[] { "settings.json", "TrafficHistory.json", "HardwareHistory.json" })
+        try
         {
-            Copy(name);
-            Copy(name + ".bak");
+            foreach (string name in new[] { "settings.json", "TrafficHistory.json", "HardwareHistory.json" })
+            {
+                Copy(name);
+                Copy(name + ".bak");
+            }
+            string themes = Path.Combine("resources", "themes");
+            string source = Path.Combine(legacy, themes);
+            if (Directory.Exists(source))
+            {
+                Directory.CreateDirectory(Path.Combine(staging, themes));
+                foreach (var file in Directory.EnumerateFiles(source, "*.json"))
+                    Copy(Path.Combine(themes, Path.GetFileName(file)));
+            }
+            Directory.Move(staging, target);
         }
-        string themes = Path.Combine("resources", "themes");
-        string source = Path.Combine(legacy, themes);
-        if (Directory.Exists(source))
+        finally
         {
-            Directory.CreateDirectory(Path.Combine(staging, themes));
-            foreach (var file in Directory.EnumerateFiles(source, "*.json"))
-                Copy(Path.Combine(themes, Path.GetFileName(file)));
+            if (Directory.Exists(staging)) Directory.Delete(staging, true);
         }
-        Directory.Move(staging, target);
         return target;
 
         void Copy(string name)
@@ -47,10 +54,13 @@ internal static class AppPaths
         if (Installed)
         {
             var bundled = Path.Combine(AppContext.BaseDirectory, "resources", "themes");
+            if (!Directory.Exists(bundled)) return folder;
             foreach (string source in Directory.EnumerateFiles(bundled, "*.json"))
             {
                 string target = Path.Combine(folder, Path.GetFileName(source));
-                if (!File.Exists(target)) File.Copy(source, target);
+                try { if (!File.Exists(target)) File.Copy(source, target); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                { System.Diagnostics.Debug.WriteLine(ex.Message); }
             }
         }
         return folder;
