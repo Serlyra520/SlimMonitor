@@ -1,7 +1,7 @@
 using System;
 using LibreHardwareMonitor.Hardware;
 
-namespace SlimMonitor.src.SystemServices
+namespace SlimMonitor.SystemServices
 {
     /// <summary>
     /// 硬件规则 (原 HardwareClassifier)
@@ -71,10 +71,11 @@ namespace SlimMonitor.src.SystemServices
             if (string.IsNullOrEmpty(name)) return false;
             if (!name.Contains("Arc", StringComparison.OrdinalIgnoreCase)) return false;
             
-            // 独显特征：通常带有 A/B/Pro 系列号 (如 A770, B580, Pro A40)
-            // 核显特征：通常叫 "Intel Arc Graphics" 或 "Intel Arc 140V" (无系列前缀)
-            return name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Any(token =>
-                token.Length >= 3 && char.ToUpperInvariant(token[0]) is 'A' or 'B' && char.IsAsciiDigit(token[1]) && char.IsAsciiDigit(token[2]));
+            // Arc A770、ArcPro B50、ArcC系列编号等。只有数字前确有系列字母才视为独显。
+            var model = name.AsSpan(name.IndexOf("Arc", StringComparison.OrdinalIgnoreCase) + 3).TrimStart();
+            if (model.StartsWith("(TM)", StringComparison.OrdinalIgnoreCase)) model = model[4..].TrimStart();
+            if (model.StartsWith("Pro", StringComparison.OrdinalIgnoreCase)) model = model[3..].TrimStart();
+            return model.Length >= 3 && char.IsAsciiLetter(model[0]) && char.IsAsciiDigit(model[1]) && char.IsAsciiDigit(model[2]);
         }
 
         internal static bool IsIntegratedRadeon(string name) => Has(name, "Radeon") &&

@@ -1,9 +1,9 @@
-using SlimMonitor.src.Core;
-using SlimMonitor.src.UI.Controls;
+using SlimMonitor.Core;
+using SlimMonitor.UI.Controls;
 using SlimMonitor.ThemeEditor;
-using static SlimMonitor.src.Core.UIUtils;
+using static SlimMonitor.Core.UIUtils;
 
-namespace SlimMonitor.src.UI.SettingsPage;
+namespace SlimMonitor.UI.SettingsPage;
 
 internal sealed class CanvasPage : SettingsPageBase
 {
@@ -24,13 +24,14 @@ internal sealed class CanvasPage : SettingsPageBase
     private readonly NumericUpDown _x = Number(0, 1600), _y = Number(0, 1200);
     private readonly NumericUpDown _w = Number(56, 1600), _h = Number(24, 1200), _size = Number(9, 60);
     private readonly TextBox _unit = new() { BorderStyle = BorderStyle.FixedSingle };
+    private readonly VisibilityButton _showName = new(), _showUnit = new();
     private readonly TextBox _name = new() { BorderStyle = BorderStyle.FixedSingle };
-    private readonly LiteCheck _snap = new(true), _use = new(false);
-    private readonly LiteButton _remove = new(LanguageManager.T("Editor.Remove"));
-    private readonly LiteButton _ink = new(""), _paper = new("");
+    private readonly SlimCheck _snap = new(true), _use = new(false);
+    private readonly SlimButton _remove = new(LanguageManager.T("Editor.Remove"));
+    private readonly SlimButton _ink = new(""), _paper = new("");
     private readonly Surface _surface = new();
-    private readonly LiteComboBox _presets = new() { Width = S(154), Margin = S(new Padding(0, 5, 6, 0)) };
-    private readonly LiteButton _deletePreset = new(LanguageManager.T("Editor.Delete"));
+    private readonly SlimComboBox _presets = new() { Width = S(154), Margin = S(new Padding(0, 5, 6, 0)) };
+    private readonly SlimButton _deletePreset = new(LanguageManager.T("Editor.Delete"));
     private readonly List<Control> _manualColors = new();
     internal FlowLayoutPanel PresetBar { get; } = new()
     {
@@ -79,6 +80,7 @@ internal sealed class CanvasPage : SettingsPageBase
             _theme = new Theme();
             _themeFile = null;
         }
+        _samples = ThemePreviewControl.Samples(Config);
         _sync = true;
         _selection.Clear();
         if (_undo.Concat(_redo).Any(snapshot => snapshot.Items.Any(item => !_samples.ContainsKey(item.Key) ||
@@ -101,14 +103,13 @@ internal sealed class CanvasPage : SettingsPageBase
         _snap.Checked = Model.Snap;
         _sync = false;
         ReloadSources();
-        _samples = ThemePreviewControl.Samples(Config);
         SelectLayer(_selected);
     }
 
     private void InitPresets()
     {
         _presets.Inner.AccessibleName = LanguageManager.T("Editor.Preset");
-        var saveAs = new LiteButton(LanguageManager.T("Editor.SaveAs"));
+        var saveAs = new SlimButton(LanguageManager.T("Editor.SaveAs"));
         PresetBar.Controls.AddRange([_presets, saveAs, _deletePreset]);
         string original = LanguageManager.T("Editor.DefaultLayout");
         _presets.Items.Add(original);
@@ -126,7 +127,7 @@ internal sealed class CanvasPage : SettingsPageBase
         };
         saveAs.Click += (_, _) =>
         {
-            string? name = LiteNamePrompt.Ask(this, LanguageManager.T("Editor.PresetName"));
+            string? name = SlimNamePrompt.Ask(this, LanguageManager.T("Editor.PresetName"));
             if (name == null) return;
             if (name.Length == 0 || _presets.Items.Cast<string>().Contains(name, StringComparer.OrdinalIgnoreCase))
             {
@@ -156,7 +157,7 @@ internal sealed class CanvasPage : SettingsPageBase
             AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = S(new Padding(0,0,0,10)) };
         _source.Width = S(166);
         _source.AccessibleName = LanguageManager.T("Editor.AddMetric");
-        var add = new LiteButton(LanguageManager.T("Editor.AddMetric"), true);
+        var add = new SlimButton(LanguageManager.T("Editor.AddMetric"), true);
         add.Click += (_, _) => AddMetric();
         var snap = _snap.WithCaption(LanguageManager.T("Editor.Snap"));
         _snap.Checked = Model.Snap;
@@ -169,7 +170,7 @@ internal sealed class CanvasPage : SettingsPageBase
         };
         var sourceField = new EditorField(_source, 148) { Margin = S(new Padding(0, 5, 8, 0)) };
         snap.Margin = use.Margin = S(new Padding(14, 8, 0, 0));
-        var library = new LiteButton(LanguageManager.T("Extra.Library"));
+        var library = new SlimButton(LanguageManager.T("Extra.Library"));
         library.Click += (_, _) => ((SettingsForm)FindForm()!).OpenLibrary(library, selected =>
         {
             var additions = selected.Select(m => m.AddTo(Config.MonitorItems)).ToList();
@@ -197,13 +198,21 @@ internal sealed class CanvasPage : SettingsPageBase
                 control.SetBounds(S(x), S(y), S(width), S(29));
                 right.Controls.Add(control);
             }
+            if (second is VisibilityButton eye)
+            {
+                Field(first, 82, 108);
+                Field(eye, 194, 30);
+                eye.AccessibleName = label;
+                y += 38;
+                return;
+            }
             Field(first, 82, second == null ? 142 : 68);
             if (second != null) Field(second, 156, 68);
             y += 38;
         }
-        void ColorRow(string title, LiteButton button, bool paper)
+        void ColorRow(string title, SlimButton button, bool paper)
         {
-            var reset = new LiteButton(LanguageManager.T("Editor.FollowTheme"));
+            var reset = new SlimButton(LanguageManager.T("Editor.FollowTheme"));
             Row(title, button, reset);
             _manualColors.AddRange([button, reset]);
             void Set(string color)
@@ -225,14 +234,17 @@ internal sealed class CanvasPage : SettingsPageBase
         ColorRow(LanguageManager.T("Editor.Background"), _paper, true);
         y += 12;
         Row(LanguageManager.T("Editor.Layer"), _layers);
-        Row(LanguageManager.T("Editor.Label"), _name);
-        Row(LanguageManager.T("Editor.Unit"), _unit);
+        Row(LanguageManager.T("Editor.Label"), _name, _showName);
+        _showName.Click += (_, _) => { Checkpoint(); Selected.HideLabel = _showName.Shown; SyncFields(); };
+        _showUnit.Click += (_, _) => { Checkpoint(); Selected.HideUnit = _showUnit.Shown; SyncFields(); };
+        Row(LanguageManager.T("Editor.Unit"), _unit, _showUnit);
         _unit.PlaceholderText = LanguageManager.T("Editor.DefaultUnit");
         _unit.TextChanged += (_, _) =>
         {
             if (_sync) return;
             Checkpoint();
-            Selected.Unit = _unit.Text;
+            Selected.Unit = string.IsNullOrWhiteSpace(_unit.Text) ? "" : _unit.Text;
+            UpdateVisibility();
             _surface.Invalidate();
         };
         _name.PlaceholderText = LanguageManager.T("Editor.DefaultLabel");
@@ -242,7 +254,7 @@ internal sealed class CanvasPage : SettingsPageBase
         Row(LanguageManager.T("Editor.Dimensions"), _w, _h);
         Row(LanguageManager.T("Editor.ValueSize"), _size);
         ColorRow(LanguageManager.T("Editor.Color"), _ink, false);
-        var raise = new LiteButton(LanguageManager.T("Editor.Front"));
+        var raise = new SlimButton(LanguageManager.T("Editor.Front"));
         Row("", raise, _remove);
         _x.AccessibleName = "X";
         _y.AccessibleName = "Y";
@@ -263,7 +275,7 @@ internal sealed class CanvasPage : SettingsPageBase
         {
             if (!_sync && _layers.SelectedIndex >= 0) { _selection.Clear(); _selected = _layers.SelectedIndex; SyncFields(); }
         };
-        _name.TextChanged += (_, _) => { if (!_sync) { Checkpoint(); Selected.Label = _name.Text; _surface.Invalidate(); } };
+        _name.TextChanged += (_, _) => { if (!_sync) { Checkpoint(); Selected.Label = _name.Text.Trim(); UpdateVisibility(); _surface.Invalidate(); } };
         _style.SelectedIndexChanged += (_, _) => { if (!_sync) { Checkpoint(); Selected.Style = (CanvasStyle)_style.SelectedIndex; _surface.Invalidate(); } };
         _size.ValueChanged += (_, _) => { if (!_sync) { Checkpoint(); Selected.Size = (int)_size.Value; _surface.Invalidate(); } };
         foreach (var input in new[] { _width, _height, _x, _y, _w, _h })
@@ -381,6 +393,7 @@ internal sealed class CanvasPage : SettingsPageBase
         _w.Value = Selected.Bounds.Width;
         _h.Value = Selected.Bounds.Height;
         _size.Value = Selected.Size;
+        UpdateVisibility();
         _name.Text = Selected.Label;
         _unit.Text = Selected.Unit;
         _style.SelectedIndex = (int)Selected.Style;
@@ -391,6 +404,15 @@ internal sealed class CanvasPage : SettingsPageBase
         _tips.SetToolTip(_paper, $"#{_paper.BackColor.R:X2}{_paper.BackColor.G:X2}{_paper.BackColor.B:X2}");
         _sync = false;
         _surface.Invalidate();
+    }
+
+    private void UpdateVisibility()
+    {
+        var defaults = _samples.GetValueOrDefault(Selected.Key)?.BoundConfig;
+        _showName.Shown = !(Selected.HideLabel ?? (Selected.Label.Length == 0 && defaults?.HidePanelLabel == true));
+        _showUnit.Shown = !(Selected.HideUnit ?? (Selected.Unit.Length == 0 && defaults?.HidePanelUnit == true));
+        _tips.SetToolTip(_showName, LanguageManager.T(_showName.Shown ? "Editor.HideMetricLabel" : "Editor.ShowMetricLabel"));
+        _tips.SetToolTip(_showUnit, LanguageManager.T(_showUnit.Shown ? "Editor.HideMetricUnit" : "Editor.ShowMetricUnit"));
     }
 
     private float Zoom => Math.Max(.05f, Math.Min(ScaleFactor,
@@ -529,6 +551,20 @@ internal sealed class CanvasPage : SettingsPageBase
         {
             if (_selection.Count > 0)
             {
+                Rectangle union = r;
+                foreach (var other in _selection.Values) union = Rectangle.Union(union, other);
+                if (Model.Snap && _surface.Capture)
+                {
+                    for (int i = 0; i < Model.Items.Count; i++)
+                    {
+                        if (i == _selected || _selection.ContainsKey(i)) continue;
+                        var other = Model.Items[i].Bounds;
+                        if (Math.Abs(union.Left + dx - other.Left) <= 2) dx = other.Left - union.Left;
+                        if (Math.Abs(union.Top + dy - other.Top) <= 2) dy = other.Top - union.Top;
+                    }
+                }
+                dx = Math.Clamp(dx, -union.Left, Math.Max(-union.Left, Model.Width - union.Right));
+                dy = Math.Clamp(dy, -union.Top, Math.Max(-union.Top, Model.Height - union.Bottom));
                 foreach (var (index, start) in _selection)
                 {
                     var target = start;

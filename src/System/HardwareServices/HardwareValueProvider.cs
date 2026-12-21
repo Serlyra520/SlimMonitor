@@ -2,9 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using LibreHardwareMonitor.Hardware;
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 
-namespace SlimMonitor.src.SystemServices
+namespace SlimMonitor.SystemServices
 {
     public class HardwareValueProvider : IDisposable
     {
@@ -39,6 +39,7 @@ namespace SlimMonitor.src.SystemServices
         private string _lastPrefMoboTemp = "";
         private string _lastPrefDisk = "";
         private string _lastPrefNet = "";
+        private string _lastBattery = "";
         private string _lastPrefGpu = "";
         
         public HardwareValueProvider(Computer c, Settings s, SensorMap map, NetworkManager net, DiskManager disk, FpsCounter fpsCounter,PerformanceCounterManager perfManager, object syncLock, Dictionary<string, float> lastValid)
@@ -70,6 +71,7 @@ namespace SlimMonitor.src.SystemServices
                 _lastPrefDisk = _cfg.PreferredDisk;
                 _lastPrefNet = _cfg.PreferredNetwork;
                 _lastPrefGpu = _cfg.PreferredGpu;
+                _lastBattery = _cfg.PreferredBattery;
                 if (!HardwareScanner.Automatic(_lastPrefMoboTemp))
                 {
                     var sensors = _computer.Hardware.SelectMany(hw => HardwareScanner.BoardSensors(hw, SensorType.Temperature));
@@ -120,9 +122,10 @@ namespace SlimMonitor.src.SystemServices
                 bool fan = _lastPrefCpuFan != _cfg.PreferredCpuFan || _lastPrefCpuPump != _cfg.PreferredCpuPump ||
                     _lastPrefCaseFan != _cfg.PreferredCaseFan;
                 bool disk = _lastPrefDisk != _cfg.PreferredDisk, net = _lastPrefNet != _cfg.PreferredNetwork;
-                if (!gpu && !fan && !disk && !net && _lastPrefMoboTemp == _cfg.PreferredMoboTemp) return;
-                if (gpu || fan) _sensorMap.Rebuild(_computer, _cfg);
-                if (gpu) { Settings.DetectedGpuVramTotalGB = 0; _nvidia.Dispose(); }
+                bool battery = _lastBattery != _cfg.PreferredBattery;
+                if (!battery && !gpu && !fan && !disk && !net && _lastPrefMoboTemp == _cfg.PreferredMoboTemp) return;
+                if (gpu || fan || battery) _sensorMap.Rebuild(_computer, _cfg);
+                if (gpu) { _cfg.DetectedGpuVramTotalGB = 0; _nvidia.Dispose(); }
                 if (disk) _diskManager.ClearCache();
                 if (net) _networkManager.ClearCache();
                 _lastValidMap.Clear();
@@ -152,9 +155,9 @@ namespace SlimMonitor.src.SystemServices
             if (key == "MEM.Load")
             {
                 var memData = _perfManager.GetMemoryData();
-                if (memData.Load.HasValue && Settings.DetectedRamTotalGB <= 0 && _perfManager.TotalMemoryGB > 0.1f)
+                if (memData.Load.HasValue && _cfg.DetectedRamTotalGB <= 0 && _perfManager.TotalMemoryGB > 0.1f)
                 {
-                    Settings.DetectedRamTotalGB = _perfManager.TotalMemoryGB;
+                    _cfg.DetectedRamTotalGB = _perfManager.TotalMemoryGB;
                 }
                 return memData.Load;
             }
@@ -230,9 +233,9 @@ namespace SlimMonitor.src.SystemServices
                             if (memData.Load.HasValue)
                             {
                                 result = memData.Load.Value;
-                                if (Settings.DetectedRamTotalGB <= 0 && _perfManager.TotalMemoryGB > 0.1f)
+                                if (_cfg.DetectedRamTotalGB <= 0 && _perfManager.TotalMemoryGB > 0.1f)
                                 {
-                                    Settings.DetectedRamTotalGB = _perfManager.TotalMemoryGB;
+                                    _cfg.DetectedRamTotalGB = _perfManager.TotalMemoryGB;
                                 }
                             }
                         }
@@ -254,9 +257,9 @@ namespace SlimMonitor.src.SystemServices
                                 if (memTotal > 0)
                                 {
                                     // 初始化总容量 (供容量显示模式使用)
-                                    if (Settings.DetectedRamTotalGB <= 0)
+                                    if (_cfg.DetectedRamTotalGB <= 0)
                                     {
-                                        Settings.DetectedRamTotalGB = u?.SensorType == SensorType.SmallData ? memTotal / 1024f : memTotal;
+                                        _cfg.DetectedRamTotalGB = u?.SensorType == SensorType.SmallData ? memTotal / 1024f : memTotal;
                                     }
 
                                     // 计算负载百分比
@@ -278,7 +281,7 @@ namespace SlimMonitor.src.SystemServices
                         float? total = GetValue("GPU.VRAM.Total");
                         if (used is >= 0 && total is > 0 && float.IsFinite(total.Value) && used <= total)
                         {
-                            Settings.DetectedGpuVramTotalGB = VramCapacity(total.Value);
+                            _cfg.DetectedGpuVramTotalGB = VramCapacity(total.Value);
                             result = used / total * 100f;
                         }
                         else
@@ -366,7 +369,7 @@ namespace SlimMonitor.src.SystemServices
                             skipGenericFallback = true;
                             if (result == null)
                             {
-                                result = _componentProcessor.GetCompositeValue(key, _manualSensorCache);
+                                result = _componentProcessor.GetCompositeValue(key, _manualSensorCache, _cfg);
                             }
                         }
                         break;
@@ -405,13 +408,13 @@ namespace SlimMonitor.src.SystemServices
 
         internal bool TryReadNvidia(NvidiaMetrics.Requests requested)
         {
-            if (!_nvidia.TryRead(_computer, _tickCache, requested)) return false;
+            if (!_nvidia.TryRead(_computer, _tickCache, requested, _sensorMap.CachedGpu, _cfg)) return false;
             if (requested.Clock) FreshReadings["GPU.Clock"] = _tickCache["GPU.Clock"];
-            if (requested.Fan) FreshReadings["GPU.Fan"] = _tickCache["GPU.Fan"];
+            if (requested.Fan && _tickCache.TryGetValue("GPU.Fan", out var rpm)) FreshReadings["GPU.Fan"] = rpm;
             if (requested.Power) FreshReadings["GPU.Power"] = _tickCache["GPU.Power"];
             return true;
         }
 
-        public void Dispose() => _nvidia.Dispose();
+        public void Dispose() { lock (_lock) _nvidia.Dispose(); }
     }
 }

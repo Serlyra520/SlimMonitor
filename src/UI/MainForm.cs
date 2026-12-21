@@ -1,7 +1,7 @@
-using SlimMonitor.src.Core;
-using SlimMonitor.src.SystemServices;
-using SlimMonitor.src.UI;
-using SlimMonitor.src.UI.Helpers;
+using SlimMonitor.Core;
+using SlimMonitor.SystemServices;
+using SlimMonitor.UI;
+using SlimMonitor.UI.Helpers;
 using System;
 using System.Drawing;
 using System.IO;
@@ -134,7 +134,7 @@ namespace SlimMonitor
             // 1. 初始化业务
             // ★★★ Fix: 初始化全局 DPI 缩放系数，防止未打开设置面板时弹窗排版异常 ★★★
             UIUtils.ScaleFactor = this.DeviceDpi / 96f;
-            src.UI.Controls.UIFonts.ScreenFactor = AdaptiveAppearance.TextFactor(Screen.FromPoint(_cfg.Position).WorkingArea, UIUtils.ScaleFactor);
+            SlimMonitor.UI.Controls.UIFonts.ScreenFactor = AdaptiveAppearance.TextFactor(Screen.FromPoint(_cfg.Position).WorkingArea, UIUtils.ScaleFactor);
 
             TrafficLogger.Load();
 
@@ -331,7 +331,7 @@ namespace SlimMonitor
         {
             base.OnDpiChanged(e);
             UIUtils.ScaleFactor = e.DeviceDpiNew / 96f;
-            src.UI.Controls.UIFonts.ScreenFactor = AdaptiveAppearance.TextFactor(Screen.FromControl(this).WorkingArea, UIUtils.ScaleFactor);
+            SlimMonitor.UI.Controls.UIFonts.ScreenFactor = AdaptiveAppearance.TextFactor(Screen.FromControl(this).WorkingArea, UIUtils.ScaleFactor);
             _ui?.ApplyTheme(_cfg.Skin, retainData: true);
             _winHelper.ApplyRoundedCorners();
             this.Invalidate();

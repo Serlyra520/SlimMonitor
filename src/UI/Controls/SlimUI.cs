@@ -1,10 +1,10 @@
 using System;
 using System.Drawing;
 using System.Windows.Forms;
-using SlimMonitor.src.Core; // 确保引用了 UIUtils
-using SlimMonitor.src.UI.SettingsPage;
+using SlimMonitor.Core; // 确保引用了 UIUtils
+using SlimMonitor.UI.SettingsPage;
 
-namespace SlimMonitor.src.UI.Controls
+namespace SlimMonitor.UI.Controls
 {
     public static class UIColors
     {
@@ -44,12 +44,12 @@ namespace SlimMonitor.src.UI.Controls
         }
     }
 
-    public class LiteActionRow : Panel
+    public class SlimActionRow : Panel
     {
         public Label Label { get; private set; }
         public Control RightControl { get; private set; }
 
-        public LiteActionRow(string title, Control rightControl)
+        public SlimActionRow(string title, Control rightControl)
         {
             this.Height = UIUtils.S(40);
             this.Margin = new Padding(0); // Full width item
@@ -82,9 +82,9 @@ namespace SlimMonitor.src.UI.Controls
         }
     }
 
-    public class LiteThresholdRow : Panel
+    public class SlimThresholdRow : Panel
     {
-        public LiteThresholdRow(SettingsPageBase page, string title, string unit, ValueRange range)
+        public SlimThresholdRow(SettingsPageBase page, string title, string unit, ValueRange range)
         {
             this.Height = UIUtils.S(40);
             this.Margin = new Padding(0);
@@ -106,12 +106,12 @@ namespace SlimMonitor.src.UI.Controls
             };
 
             // Inputs
-            var inputWarn = new LiteNumberInput(range.Warn.ToString(), unit, LanguageManager.T("Menu.ValueWarnColor"), 140, UIColors.TextWarn);
+            var inputWarn = new SlimNumberInput(range.Warn.ToString(), unit, LanguageManager.T("Menu.ValueWarnColor"), 140, UIColors.TextWarn);
             inputWarn.Padding = UIUtils.S(new Padding(0, 5, 0, 1));
             
             var arrow = new Label { Text = "➜", AutoSize = true, ForeColor = Color.LightGray, Font = UIFonts.Regular(9), Margin = UIUtils.S(new Padding(5, 4, 5, 0)) };
             
-            var inputCrit = new LiteNumberInput(range.Crit.ToString(), unit, LanguageManager.T("Menu.ValueCritColor"), 140, UIColors.TextCrit);
+            var inputCrit = new SlimNumberInput(range.Crit.ToString(), unit, LanguageManager.T("Menu.ValueCritColor"), 140, UIColors.TextCrit);
             inputCrit.Padding = UIUtils.S(new Padding(0, 5, 0, 1));
 
             // Immediate Binding
@@ -142,9 +142,9 @@ namespace SlimMonitor.src.UI.Controls
         }
     }
 
-    public class LiteHintRow : Panel
+    public class SlimHintRow : Panel
     {
-        public LiteHintRow(string text, int indent = 0)
+        public SlimHintRow(string text, int indent = 0)
         {
             this.Dock = DockStyle.Top;
             this.Margin = new Padding(0);
@@ -168,13 +168,13 @@ namespace SlimMonitor.src.UI.Controls
         }
     }
 
-    public class LiteSettingsGroup : Panel
+    public class SlimSettingsGroup : Panel
     {
         private TableLayoutPanel _layout;
         private Panel _header; // ★★★ 提升为成员变量
         private int _colTracker = 0;
 
-        public LiteSettingsGroup(string title)
+        public SlimSettingsGroup(string title)
         {
             AutoSize = true;
             AutoSizeMode = AutoSizeMode.GrowAndShrink;
@@ -213,7 +213,7 @@ namespace SlimMonitor.src.UI.Controls
         public void CollapseInitially(Action? onExpand = null)
         {
             var title = _header.Controls[0];
-            var button = new LiteButton(LanguageManager.T("Editor.Expand")) { Height = UIUtils.S(30) };
+            var button = new SlimButton(LanguageManager.T("Editor.Expand")) { Height = UIUtils.S(30) };
             button.Width = Math.Max(button.Width, TextRenderer.MeasureText(LanguageManager.T("Editor.Collapse"), button.Font).Width + UIUtils.S(22));
             bool open = false;
             ShowFields(false);
@@ -271,16 +271,16 @@ namespace SlimMonitor.src.UI.Controls
         }
     }
 
-    public class LiteSettingsItem : Panel
+    public class SlimSettingsItem : Panel
     {
         public Label Label { get; private set; }
 
-        public LiteSettingsItem(string text, Control ctrl)
+        public SlimSettingsItem(string text, Control ctrl)
         {
             Height = UIUtils.S(42);
             ctrl.AccessibleName = text;
-            if (ctrl is LiteComboBox combo) combo.Inner.AccessibleName = text;
-            if (ctrl is LiteUnderlineInput field) field.Inner.AccessibleName = text;
+            if (ctrl is SlimComboBox combo) combo.Inner.AccessibleName = text;
+            if (ctrl is SlimUnderlineInput field) field.Inner.AccessibleName = text;
             Label = new Label {
                 Text = text, AutoEllipsis = true, Font = UIFonts.Emphasis(text),
                 ForeColor = UIColors.TextSub, TextAlign = ContentAlignment.MiddleLeft
@@ -300,13 +300,13 @@ namespace SlimMonitor.src.UI.Controls
     // =======================================================================
 
     // ★★★ [优化版] 下划线输入框：支持前置标签 ★★★
-    public class LiteUnderlineInput : Panel
+    public class SlimUnderlineInput : Panel
     {
         public TextBox Inner;
         private Label? _lblUnit;   // 单位 (右侧)
         private Label? _lblLabel;  // 标签 (左侧)
 
-        public LiteUnderlineInput(string text, string unit = "", string labelPrefix = "", int width = 160, Color? fontColor = null, HorizontalAlignment align = HorizontalAlignment.Left) 
+        public SlimUnderlineInput(string text, string unit = "", string labelPrefix = "", int width = 160, Color? fontColor = null, HorizontalAlignment align = HorizontalAlignment.Left)
         {
             // ★★★ 修改：Size/Padding 缩放
             this.Size = new Size(UIUtils.S(width), UIUtils.S(26)); 
@@ -391,9 +391,9 @@ namespace SlimMonitor.src.UI.Controls
     // =======================================================================
     // 新增：专门的数字输入框 (继承自下划线输入框)
     // =======================================================================
-    public class LiteNumberInput : LiteUnderlineInput
+    public class SlimNumberInput : SlimUnderlineInput
     {
-        public LiteNumberInput(
+        public SlimNumberInput(
             string text, 
             string unit = "", 
             string label = "",      
@@ -427,20 +427,20 @@ namespace SlimMonitor.src.UI.Controls
         public double ValueDouble => TryNumber(Inner.Text, out double v) ? v : 0;
     }
 
-    public class LiteColorInput : Panel
+    public class SlimColorInput : Panel
     {
-        public LiteUnderlineInput Input;
-        public LiteColorPicker Picker;
+        public SlimUnderlineInput Input;
+        public SlimColorPicker Picker;
         public string HexValue { get => Input.Inner.Text; set { Input.Inner.Text = value; Picker.SetHex(value); } }
 
-        public LiteColorInput(string initialHex)
+        public SlimColorInput(string initialHex)
         {
             // ★★★ 修改：Size/Location 缩放
             this.Size = new Size(UIUtils.S(95), UIUtils.S(26)); 
-            Picker = new LiteColorPicker(initialHex) { Size = new Size(UIUtils.S(26), UIUtils.S(22)), Location = new Point(this.Width - UIUtils.S(26), UIUtils.S(3)) };
+            Picker = new SlimColorPicker(initialHex) { Size = new Size(UIUtils.S(26), UIUtils.S(22)), Location = new Point(this.Width - UIUtils.S(26), UIUtils.S(3)) };
             
             // 适配新构造函数
-            Input = new LiteUnderlineInput(initialHex, "", "", 60) { Location = new Point(0, 0) };
+            Input = new SlimUnderlineInput(initialHex, "", "", 60) { Location = new Point(0, 0) };
             
             Picker.ColorChanged += (s, e) => Input.Inner.Text = $"#{Picker.Value.R:X2}{Picker.Value.G:X2}{Picker.Value.B:X2}";
             Input.Inner.TextChanged += (s, e) => Picker.SetHex(Input.Inner.Text);
@@ -449,20 +449,25 @@ namespace SlimMonitor.src.UI.Controls
         }
     }
 
-    public class LiteColorPicker : Control
+    public class SlimColorPicker : Control
     {
         private Color _color;
         public event EventHandler? ColorChanged;
         public Color Value { get => _color; set { _color = value; Invalidate(); } }
         // ★★★ 修改：Size 缩放
-        public LiteColorPicker(string initialHex) { SetHex(initialHex); this.Size = new Size(UIUtils.S(24), UIUtils.S(24)); this.Cursor = Cursors.Hand; this.DoubleBuffered = true; this.Click += (s, e) => PickColor(); }
-        public void SetHex(string hex) { try { _color = ColorTranslator.FromHtml(hex); Invalidate(); } catch {} }
+        public SlimColorPicker(string initialHex) { SetHex(initialHex); this.Size = new Size(UIUtils.S(24), UIUtils.S(24)); this.Cursor = Cursors.Hand; this.DoubleBuffered = true; this.Click += (s, e) => PickColor(); }
+        public void SetHex(string hex)
+        {
+            if (hex.Length != 7 || !hex.StartsWith('#') || hex.AsSpan(1).IndexOfAnyExcept("0123456789ABCDEFabcdef") >= 0) return;
+            _color = ThemeManager.ParseColor(hex);
+            Invalidate();
+        }
         private void PickColor() { using (var cd = new ColorDialog()) { cd.Color = _color; cd.FullOpen = true; if (cd.ShowDialog() == DialogResult.OK) { _color = cd.Color; ColorChanged?.Invoke(this, EventArgs.Empty); Invalidate(); } } }
         protected override void OnPaint(PaintEventArgs e) { using (var b = new SolidBrush(_color)) e.Graphics.FillRectangle(b, 0, 0, Width - 1, Height - 1); using (var p = new Pen(Color.Gray)) e.Graphics.DrawRectangle(p, 0, 0, Width - 1, Height - 1); }
     }
 
     // 其他原有组件
-    public class LiteComboItem 
+    public class SlimComboItem
     { 
         public string Text { get; set; } = "";
         public string Value { get; set; } = "";
@@ -507,11 +512,11 @@ namespace SlimMonitor.src.UI.Controls
             ContainsFocus ? UIColors.Primary : UIColors.Border);
     }
 
-    public class LiteComboBox : Panel 
+    public class SlimComboBox : Panel
     { 
         public ComboBox Inner; 
         
-        public LiteComboBox() 
+        public SlimComboBox()
         { 
             this.Size = UIUtils.S(new Size(130, 30));
             this.BackColor = Color.White; 
@@ -551,7 +556,7 @@ namespace SlimMonitor.src.UI.Controls
         // Helper methods for Key-Value pairs
         public void AddItem(string text, string value)
         {
-             Inner.Items.Add(new LiteComboItem { Text = text, Value = value });
+             Inner.Items.Add(new SlimComboItem { Text = text, Value = value });
 
         }
         
@@ -559,7 +564,7 @@ namespace SlimMonitor.src.UI.Controls
         {
              for(int i=0; i<Inner.Items.Count; i++)
              {
-                 if (Inner.Items[i] is LiteComboItem item && item.Value == value)
+                 if (Inner.Items[i] is SlimComboItem item && item.Value == value)
                  {
                      Inner.SelectedIndex = i;
                      return true;
@@ -567,28 +572,34 @@ namespace SlimMonitor.src.UI.Controls
              }
              for(int i=0; i<Inner.Items.Count; i++)
              {
-                 if (Inner.Items[i] is LiteComboItem item &&
+                 if (Inner.Items[i] is SlimComboItem item &&
                      string.Equals(item.Text, value, StringComparison.OrdinalIgnoreCase))
                  {
                      Inner.SelectedIndex = i;
                      return true;
                  }
              }
-             if (Inner.Items.Count > 0) Inner.SelectedIndex = 0;
+             if (!string.IsNullOrWhiteSpace(value))
+             {
+                 string label = $"{value} ({LanguageManager.T("Details.NotAvailable")})";
+                 AddItem(label, value);
+                 Inner.SelectedIndex = Inner.Items.Count - 1;
+             }
+             else if (Inner.Items.Count > 0) Inner.SelectedIndex = 0;
              return false;
         }
 
         public string SelectedValue 
         {
-            get => (Inner.SelectedItem as LiteComboItem)?.Value ?? "";
+            get => (Inner.SelectedItem as SlimComboItem)?.Value ?? "";
         }
     }
-    public class LiteLink : Label
+    public class SlimLink : Label
     {
         private Color _normalColor = UIColors.Primary;
         private Color _hoverColor = Color.FromArgb(0, 100, 200);
 
-        public LiteLink(string text, Action? onClick = null)
+        public SlimLink(string text, Action? onClick = null)
         {
             this.Text = text;
             this.AutoSize = true;
@@ -624,9 +635,9 @@ namespace SlimMonitor.src.UI.Controls
 
 
     // 开关始终只绘制轨道和滑块，说明文字交给独立的 Label。
-    public sealed class LiteCheck : CheckBox
+    public sealed class SlimCheck : CheckBox
     {
-        public LiteCheck(bool value)
+        public SlimCheck(bool value)
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.Opaque, true);
@@ -677,7 +688,7 @@ namespace SlimMonitor.src.UI.Controls
         }
     }
 
-    internal static class LiteNamePrompt
+    internal static class SlimNamePrompt
     {
         internal static string? Ask(IWin32Window owner, string title, string initial = "")
         {
@@ -685,9 +696,9 @@ namespace SlimMonitor.src.UI.Controls
                 StartPosition = FormStartPosition.CenterParent, ClientSize = UIUtils.S(new Size(322, 120)), MaximizeBox = false, MinimizeBox = false,
                 BackColor = UIColors.MainBg, Font = UIFonts.Regular(9) };
             var input = new TextBox { Text = initial, Width = UIUtils.S(282), Location = new Point(UIUtils.S(20),UIUtils.S(20)) };
-            var ok = new LiteButton(LanguageManager.T("Menu.OK"), true) { DialogResult = DialogResult.OK,
+            var ok = new SlimButton(LanguageManager.T("Menu.OK"), true) { DialogResult = DialogResult.OK,
                 Location = new Point(UIUtils.S(224), UIUtils.S(66)) };
-            var cancel = new LiteButton(LanguageManager.T("Menu.Cancel")) { DialogResult = DialogResult.Cancel,
+            var cancel = new SlimButton(LanguageManager.T("Menu.Cancel")) { DialogResult = DialogResult.Cancel,
                 Location = new Point(UIUtils.S(138), UIUtils.S(66)) };
             prompt.Controls.AddRange([input, cancel, ok]);
             prompt.CancelButton = cancel;
@@ -698,9 +709,9 @@ namespace SlimMonitor.src.UI.Controls
         }
     }
 
-    public class LiteButton : Button
+    public class SlimButton : Button
     {
-        public LiteButton(string t, bool p = false, bool dashed = false)
+        public SlimButton(string t, bool p = false, bool dashed = false)
         {
             Text = t;
             Font = UIFonts.Emphasis(t);
@@ -730,13 +741,22 @@ namespace SlimMonitor.src.UI.Controls
         }
     }
 
-    public class LiteNavBtn : Button
+    public class SlimNavBtn : Button
     {
         public bool IsActive { get; set; }
         private readonly string _glyph;
-        private readonly Font _icons = new("Segoe MDL2 Assets", 11);
+        private Font _icons = new("Segoe MDL2 Assets", 11);
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); Invalidate(); }
+        protected override void OnDpiChangedAfterParent(EventArgs e)
+        {
+            base.OnDpiChangedAfterParent(e);
+            _icons.Dispose();
+            _icons = new Font("Segoe MDL2 Assets", 11);
+            Invalidate();
+        }
 
-        public LiteNavBtn(string text, string glyph)
+        public SlimNavBtn(string text, string glyph)
         {
             _glyph = glyph;
             Text = text;

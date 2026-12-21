@@ -2,7 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Windows.Forms;
 
-namespace SlimMonitor.src.UI.Helpers
+namespace SlimMonitor.UI.Helpers
 {
     public static class SystemActions
     {

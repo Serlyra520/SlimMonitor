@@ -1,12 +1,12 @@
-using static SlimMonitor.src.UI.Helpers.NativeMethods;
+using static SlimMonitor.UI.Helpers.NativeMethods;
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 
-namespace SlimMonitor.src.UI.Helpers
+namespace SlimMonitor.UI.Helpers
 {
     /// <summary>
     /// 主窗口底层助手 (Windows Helper)
@@ -46,8 +46,9 @@ namespace SlimMonitor.src.UI.Helpers
                 int ex = GetWindowLong(_form.Handle, GWL_EXSTYLE);
                 return (ex & WS_EX_TOPMOST) != 0;
             }
-            catch
+            catch (Exception error)
             {
+                DiagnosticsLog.Write("MainFormWinHelper", error);
                 return false;
             }
         }
@@ -75,7 +76,18 @@ namespace SlimMonitor.src.UI.Helpers
                     SetWindowPos(_form.Handle, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
                 }
             }
-            catch { }
+            catch (Exception error) { DiagnosticsLog.Write("MainFormWinHelper", error); }
+        }
+
+        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+
+        internal bool FullscreenForeground()
+        {
+            var hwnd = GetForegroundWindow();
+            if (hwnd == IntPtr.Zero || hwnd == _form.Handle || !NativeMethods.GetWindowRect(hwnd, out var r)) return false;
+            var screen = Screen.FromHandle(hwnd);
+            return screen.Bounds.IntersectsWith(_form.Bounds) &&
+                Rectangle.FromLTRB(r.left, r.top, r.right, r.bottom).Contains(screen.Bounds);
         }
 
         public bool IsCovered()
@@ -122,7 +134,7 @@ namespace SlimMonitor.src.UI.Helpers
                 else
                     SetWindowLong(_form.Handle, GWL_EXSTYLE, ex & ~WS_EX_TRANSPARENT);
             }
-            catch { }
+            catch (Exception error) { DiagnosticsLog.Write("MainFormWinHelper", error); }
         }
 
         // =================================================================
@@ -166,7 +178,7 @@ namespace SlimMonitor.src.UI.Helpers
                     _form.Region = new Region(gp);
                 }
             }
-            catch { }
+            catch (Exception error) { DiagnosticsLog.Write("MainFormWinHelper", error); }
         }
 
         // =================================================================

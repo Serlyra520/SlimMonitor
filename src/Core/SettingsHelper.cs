@@ -4,7 +4,7 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 
 namespace SlimMonitor
 {
@@ -19,7 +19,7 @@ namespace SlimMonitor
         public static string FilePath => _cachedPath;
 
         // Global block save lock
-        public static bool GlobalBlockSave { get; set; } = false;
+        public static volatile bool GlobalBlockSave;
 
         public static Settings Load(bool forceReload = false)
         {
@@ -29,7 +29,7 @@ namespace SlimMonitor
             Settings s;
             lock (_ioLock)
             {
-                s = TryLoadFile(FilePath) ?? TryLoadFile(_backupPath) ?? new Settings { Language = "zh" };
+                s = TryLoadFile(FilePath) ?? TryLoadFile(_backupPath) ?? new Settings();
             }
 
             s.Language = LanguageManager.Normalize(s.Language);
@@ -135,10 +135,11 @@ namespace SlimMonitor
                 if (!File.Exists(path)) return null;
 
                 var json = File.ReadAllText(path);
-                return JsonSerializer.Deserialize<Settings>(json, Options);
+                return JsonSerializer.Deserialize<Settings>(json, Options) ?? throw new JsonException("Null settings");
             }
-            catch
+            catch (Exception ex)
             {
+                DiagnosticsLog.Write("Settings.Load", ex);
                 return null;
             }
         }
@@ -154,20 +155,13 @@ namespace SlimMonitor
             if (File.Exists(FilePath))
             {
                 try { File.Copy(FilePath, _backupPath, true); }
-                catch { }
+                catch (Exception ex) { DiagnosticsLog.Write("Settings.Backup", ex); }
             }
 
             File.Move(_tempPath, FilePath, true);
         }
 
-        private static void CleanupTempFile()
-        {
-            try
-            {
-                if (File.Exists(_tempPath)) File.Delete(_tempPath);
-            }
-            catch { }
-        }
+        private static void CleanupTempFile() => AtomicFile.Cleanup(_tempPath);
 
         private static void DeleteFileIfExists(string path)
         {
@@ -178,10 +172,10 @@ namespace SlimMonitor
         {
             settings.MonitorItems =
             [
-                new() { Key = "DASH.HOST", SortIndex = 7, TaskbarSortIndex = 1100, VisibleInPanel = false, TaskbarLabel = " " },
-                new() { Key = "DASH.Time", SortIndex = 8, TaskbarSortIndex = 1200, VisibleInPanel = false, TaskbarLabel = " " },
-                new() { Key = "DASH.Uptime", SortIndex = 9, TaskbarSortIndex = 1300, VisibleInPanel = false, TaskbarLabel = " " },
-                new() { Key = "DASH.IP", SortIndex = 10, TaskbarSortIndex = 1400, VisibleInPanel = false, TaskbarLabel = " " },
+                new() { Key = "DASH.HOST", SortIndex = 7, TaskbarSortIndex = 1100, VisibleInPanel = false, HideTaskbarLabel = true },
+                new() { Key = "DASH.Time", SortIndex = 8, TaskbarSortIndex = 1200, VisibleInPanel = false, HideTaskbarLabel = true },
+                new() { Key = "DASH.Uptime", SortIndex = 9, TaskbarSortIndex = 1300, VisibleInPanel = false, HideTaskbarLabel = true },
+                new() { Key = "DASH.IP", SortIndex = 10, TaskbarSortIndex = 1400, VisibleInPanel = false, HideTaskbarLabel = true },
                 new() { Key = "CPU.Load", SortIndex = 0, TaskbarSortIndex = 201, VisibleInPanel = true, VisibleInTaskbar = true },
                 new() { Key = "CPU.Temp", SortIndex = 1, TaskbarSortIndex = 202, VisibleInPanel = true, VisibleInTaskbar = true },
                 new() { Key = "CPU.Clock", SortIndex = 2, TaskbarSortIndex = 203, VisibleInPanel = false },
@@ -196,7 +190,7 @@ namespace SlimMonitor
                 new() { Key = "GPU.Fan", SortIndex = 15, TaskbarSortIndex = 305, VisibleInPanel = false },
                 new() { Key = "GPU.VRAM", SortIndex = 16, TaskbarSortIndex = 306, VisibleInPanel = true },
                 new() { Key = "MEM.Load", SortIndex = 17, TaskbarSortIndex = 401, VisibleInPanel = true, VisibleInTaskbar = true },
-                new() { Key = "FPS", SortIndex = 18, TaskbarSortIndex = 402, VisibleInPanel = true, UserLabel = "FPS", UnitPanel = "" },
+                new() { Key = "FPS", SortIndex = 18, TaskbarSortIndex = 402, VisibleInPanel = true, UserLabel = "FPS", HidePanelUnit = true },
                 new() { Key = "MOBO.Temp", SortIndex = 19, TaskbarSortIndex = 403, VisibleInPanel = false },
                 new() { Key = "DISK.Temp", SortIndex = 20, TaskbarSortIndex = 404, VisibleInPanel = false },
                 new() { Key = "CASE.Fan", SortIndex = 21, TaskbarSortIndex = 405, VisibleInPanel = false },
@@ -282,6 +276,10 @@ namespace SlimMonitor
                 {
                     newItem.VisibleInPanel = oldItem.VisibleInPanel;
                     newItem.VisibleInTaskbar = oldItem.VisibleInTaskbar;
+                    newItem.HidePanelLabel = oldItem.HidePanelLabel;
+                    newItem.HidePanelUnit = oldItem.HidePanelUnit;
+                    newItem.HideTaskbarLabel = oldItem.HideTaskbarLabel;
+                    newItem.HideTaskbarUnit = oldItem.HideTaskbarUnit;
                     newItem.UserLabel = oldItem.UserLabel;
                     newItem.TaskbarLabel = oldItem.TaskbarLabel;
                     newItem.UnitPanel = oldItem.UnitPanel;

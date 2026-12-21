@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 
-namespace SlimMonitor.src.Core
+namespace SlimMonitor.Core
 {
     public static class LanguageManager
     {
@@ -48,7 +48,7 @@ namespace SlimMonitor.src.Core
             if (string.IsNullOrEmpty(key)) return;
             if (string.IsNullOrEmpty(value))
             {
-                if (_overrides.ContainsKey(key)) _overrides.TryRemove(key, out _);
+                _overrides.TryRemove(key, out _);
             }
             else
             {

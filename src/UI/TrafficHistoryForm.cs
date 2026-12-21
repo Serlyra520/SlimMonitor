@@ -1,7 +1,7 @@
-using SlimMonitor.src.UI.Controls;
+using SlimMonitor.UI.Controls;
 using System.Globalization;
 using System.Reflection; // 用于给 DataGridView 开缓冲
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 
 namespace SlimMonitor
 {
@@ -59,8 +59,8 @@ namespace SlimMonitor
 
             _scale = DeviceDpi / 96f;
             Icon = Properties.Resources.AppIcon;
-            DpiChanged += (_, e) => { _scale = e.DeviceDpiNew / 96f; Invalidate(true); };
-            this.Text = T("流量统计中心", "Traffic Statistics");
+
+            this.Text = LanguageManager.T("Traffic.TrafficStatistics");
             this.Size = new Size(S(840), S(650));
             this.MinimumSize = new Size(S(840), S(650));
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -82,7 +82,6 @@ namespace SlimMonitor
             _timer.Start();
         }
 
-        private string T(string zh, string en) => _cfg.Language.StartsWith("zh") ? zh : en;
         private int S(int pixel) => (int)Math.Round(pixel * _scale);
 
         private void InitializeUI()
@@ -109,10 +108,10 @@ namespace SlimMonitor
                 readings.Controls.Add(value, index, 1);
                 return value;
             }
-            _lblSessionUp = Add(0, T("本次上传", "Session upload"), C_Up);
-            _lblSessionDown = Add(1, T("本次下载", "Session download"), C_Down);
-            _lblTodayUp = Add(2, T("今日上传", "Today’s upload"), C_Up);
-            _lblTodayDown = Add(3, T("今日下载", "Today’s download"), C_Down);
+            _lblSessionUp = Add(0, LanguageManager.T("Traffic.SessionUpload"), C_Up);
+            _lblSessionDown = Add(1, LanguageManager.T("Traffic.SessionDownload"), C_Down);
+            _lblTodayUp = Add(2, LanguageManager.T("Traffic.TodaySUpload"), C_Up);
+            _lblTodayDown = Add(3, LanguageManager.T("Traffic.TodaySDownload"), C_Down);
             pnlDash.Controls.Add(readings);
             this.Controls.Add(pnlDash);
 
@@ -120,7 +119,7 @@ namespace SlimMonitor
             var pnlTool = new Panel { Dock = DockStyle.Top, Height = S(55), BackColor = C_Back };
             pnlTool.Controls.Add(new Label
             {
-                Text = T("统计维度", "View"),
+                Text = LanguageManager.T("Traffic.View"),
                 ForeColor = C_TextDim,
                 Location = new Point(S(20), S(18)),
                 AutoSize = true,
@@ -128,11 +127,11 @@ namespace SlimMonitor
             });
 
             int btnX = S(140);
-            _viewButtons.Add(HistoryViewMode.Daily, CreateBtn(pnlTool, T("日报", "Day"), ref btnX));
-            _viewButtons.Add(HistoryViewMode.Weekly, CreateBtn(pnlTool, T("周报", "Week"), ref btnX));
-            _viewButtons.Add(HistoryViewMode.Monthly, CreateBtn(pnlTool, T("月报", "Month"), ref btnX));
-            _viewButtons.Add(HistoryViewMode.Quarterly, CreateBtn(pnlTool, T("季报", "Quarter"), ref btnX));
-            _viewButtons.Add(HistoryViewMode.Yearly, CreateBtn(pnlTool, T("年报", "Year"), ref btnX));
+            _viewButtons.Add(HistoryViewMode.Daily, CreateBtn(pnlTool, LanguageManager.T("Traffic.Day"), ref btnX));
+            _viewButtons.Add(HistoryViewMode.Weekly, CreateBtn(pnlTool, LanguageManager.T("Traffic.Week"), ref btnX));
+            _viewButtons.Add(HistoryViewMode.Monthly, CreateBtn(pnlTool, LanguageManager.T("Traffic.Month"), ref btnX));
+            _viewButtons.Add(HistoryViewMode.Quarterly, CreateBtn(pnlTool, LanguageManager.T("Traffic.Quarter"), ref btnX));
+            _viewButtons.Add(HistoryViewMode.Yearly, CreateBtn(pnlTool, LanguageManager.T("Traffic.Year"), ref btnX));
             this.Controls.Add(pnlTool);
 
             // === 3. 底部汇总栏 ===
@@ -146,9 +145,9 @@ namespace SlimMonitor
                 Padding = new Padding(0, 0, S(25), 0),
                 Text = "Loading..."
             };
-            var export = new LiteButton(LanguageManager.T("Editor.ExportLog")) { Location = new Point(S(12), S(5)) };
+            var export = new SlimButton(LanguageManager.T("Editor.ExportLog")) { Location = new Point(S(12), S(5)) };
             export.Click += (_, _) => ExportTraffic();
-            var clear = new LiteButton(LanguageManager.T("Editor.ClearLog")) { Location = new Point(S(102), S(5)) };
+            var clear = new SlimButton(LanguageManager.T("Editor.ClearLog")) { Location = new Point(S(102), S(5)) };
             clear.Click += (_, _) =>
             {
                 if (MessageBox.Show(this, LanguageManager.T("Editor.ClearTraffic"), Text, MessageBoxButtons.YesNo,
@@ -157,7 +156,7 @@ namespace SlimMonitor
                 LoadGridData(_currentMode);
                 UpdateRealtimeStats();
             };
-            var actions = new FlowLayoutPanel { Dock = DockStyle.Left, Width = S(210), Padding = new Padding(S(9), S(2), 0, 0) };
+            var actions = new FlowLayoutPanel { Dock = DockStyle.Left, AutoSize = true, WrapContents = false, Padding = new Padding(S(9), S(2), 0, 0) };
             actions.Controls.AddRange([export, clear]);
             pnlBottom.Controls.AddRange([_lblListSummary, actions]);
             this.Controls.Add(pnlBottom);
@@ -195,22 +194,32 @@ namespace SlimMonitor
             _grid.DefaultCellStyle.Font = UIFonts.Regular(10);
             _grid.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
             _grid.RowTemplate.Height = S(36);
+            DpiChanged += (_, e) =>
+            {
+                _scale = e.DeviceDpiNew / 96f;
+                _grid.ColumnHeadersHeight = pnlBottom.Height = S(45);
+                _grid.RowTemplate.Height = S(36);
+                pnlDash.Height = S(120);
+                pnlTool.Height = S(55);
+                LoadGridData(_currentMode);
+                Invalidate(true);
+            };
 
             // 添加列，并显式指定 SortMode 为 Automatic
             // Tag结构: [0]=Total, [1]=Max, [2]=Up, [3]=Down
-            var colDate = new DataGridViewTextBoxColumn { Name = "Date", HeaderText = T("时间段", "Period"), FillWeight = 90, SortMode = DataGridViewColumnSortMode.Automatic };
+            var colDate = new DataGridViewTextBoxColumn { Name = "Date", HeaderText = LanguageManager.T("Traffic.Period"), FillWeight = 90, SortMode = DataGridViewColumnSortMode.Automatic };
             colDate.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleLeft;
             _grid.Columns.Add(colDate);
 
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Up", HeaderText = T("上传", "Up"), FillWeight = 80, SortMode = DataGridViewColumnSortMode.Automatic });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Up", HeaderText = LanguageManager.T("Traffic.Up"), FillWeight = 80, SortMode = DataGridViewColumnSortMode.Automatic });
             _grid.Columns["Up"].DefaultCellStyle.ForeColor = C_Up;
 
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Down", HeaderText = T("下载", "Down"), FillWeight = 80, SortMode = DataGridViewColumnSortMode.Automatic });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Down", HeaderText = LanguageManager.T("Traffic.Down"), FillWeight = 80, SortMode = DataGridViewColumnSortMode.Automatic });
             _grid.Columns["Down"].DefaultCellStyle.ForeColor = C_Down;
 
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Total", HeaderText = T("总计", "Total"), FillWeight = 80, SortMode = DataGridViewColumnSortMode.Automatic });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Total", HeaderText = LanguageManager.T("Traffic.Total"), FillWeight = 80, SortMode = DataGridViewColumnSortMode.Automatic });
 
-            _grid.Columns.Add(new DataGridViewImageColumn { Name = "Chart", HeaderText = T("流量占比", "Ratio"), FillWeight = 180, SortMode = DataGridViewColumnSortMode.Automatic });
+            _grid.Columns.Add(new DataGridViewImageColumn { Name = "Chart", HeaderText = LanguageManager.T("Traffic.Ratio"), FillWeight = 180, SortMode = DataGridViewColumnSortMode.Automatic });
 
             // 绘图事件
             _grid.CellPainting += Grid_CellPainting;
@@ -270,8 +279,8 @@ namespace SlimMonitor
             try
             {
                 var rows = AggregateData(TrafficLogger.Snapshot(), _currentMode);
-                File.WriteAllLines(dialog.FileName, rows.Select(row => $"{row.DateLabel},{row.Upload},{row.Download},{row.Total}")
-                    .Prepend(T("日期,上传 (B),下载 (B),总计 (B)", "Period,Upload (B),Download (B),Total (B)")), new System.Text.UTF8Encoding(true));
+                AtomicFile.Write(dialog.FileName, tmp => File.WriteAllLines(tmp, rows.Select(row => $"{row.DateLabel},{row.Upload},{row.Download},{row.Total}")
+                    .Prepend(LanguageManager.T("Traffic.ExportHeader")), new System.Text.UTF8Encoding(true)));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             { MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
@@ -279,7 +288,7 @@ namespace SlimMonitor
 
         private Button CreateBtn(Panel p, string txt, ref int x)
         {
-            var btn = new LiteButton(txt)
+            var btn = new SlimButton(txt)
             {
                 Text = txt,
                 Location = new Point(x, S(12)),
@@ -329,12 +338,12 @@ namespace SlimMonitor
             var raw = TrafficLogger.Snapshot();
             if (raw == null || raw.Count == 0)
             {
-                _lblListSummary.Text = T("暂无历史数据", "No Data");
+                _lblListSummary.Text = LanguageManager.T("Traffic.NoData");
                 return;
             }
 
             var list = AggregateData(raw, mode);
-            if (list.Count == 0) { _lblListSummary.Text = T("暂无历史数据", "No Data"); return; }
+            if (list.Count == 0) { _lblListSummary.Text = LanguageManager.T("Traffic.NoData"); return; }
             long maxTotal = list.Max(x => x.Total);
             if (maxTotal == 0) maxTotal = 1;
 
@@ -373,12 +382,12 @@ namespace SlimMonitor
             }
 
             _grid.ClearSelection();
-            _lblListSummary.Text = $"{T("总计", "Total")}   {MetricUtils.FormatDataSize(sumUp + sumDown)}      ↑ {MetricUtils.FormatDataSize(sumUp)}      ↓ {MetricUtils.FormatDataSize(sumDown)}";
+            _lblListSummary.Text = $"{LanguageManager.T("Traffic.Total")}   {MetricUtils.FormatDataSize(sumUp + sumDown)}      ↑ {MetricUtils.FormatDataSize(sumUp)}      ↓ {MetricUtils.FormatDataSize(sumDown)}";
         }
 
         private void Grid_CellPainting(object? sender, DataGridViewCellPaintingEventArgs e)
         {
-            if (e.ColumnIndex == 4 && e.RowIndex >= 0)
+            if (e.ColumnIndex >= 0 && e.RowIndex >= 0 && _grid.Columns[e.ColumnIndex].Name == "Chart")
             {
                 e.Paint(e.CellBounds, DataGridViewPaintParts.All & ~DataGridViewPaintParts.ContentForeground);
                 var row = _grid.Rows[e.RowIndex];
@@ -389,7 +398,7 @@ namespace SlimMonitor
                     {
                         Rectangle r = e.CellBounds;
                         r.Inflate(-S(14), -(r.Height - S(7)) / 2);
-                        using (var brushBg = new SolidBrush(C_BarBg)) e.Graphics.FillRectangle(brushBg, r);
+                        e.Graphics.FillRectangle(UIUtils.GetBrush(C_BarBg), r);
 
                         float pctTotal = Math.Clamp((float)total / Math.Max(1, max), 0, 1);
 
@@ -401,8 +410,8 @@ namespace SlimMonitor
                             float pctUp = total > 0 ? (float)up / total : 0;
                             int wUp = (int)(wTotal * pctUp);
                             int wDown = wTotal - wUp;
-                            using var upload = new SolidBrush(C_Up);
-                            using var download = new SolidBrush(C_Down);
+                            var upload = UIUtils.GetBrush(C_Up);
+                            var download = UIUtils.GetBrush(C_Down);
                             if (wUp > 0) e.Graphics.FillRectangle(upload, new Rectangle(r.X, r.Y, wUp, r.Height));
                             if (wDown > 0) e.Graphics.FillRectangle(download, new Rectangle(r.X + wUp, r.Y, wDown, r.Height));
                         }

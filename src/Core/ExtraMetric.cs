@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 using LibreHardwareMonitor.Hardware;
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 
 namespace SlimMonitor;
 
@@ -15,17 +15,27 @@ public sealed record ExtraMetric(string Kind, string Target = "", string Device 
     [JsonIgnore] public string Title => IsSensor ? SensorTitle() : LanguageManager.T("Extra." + Kind);
     [JsonIgnore] public string ShortLabel => IsSensor ? Label : Device.Length == 0 ? Title : $"{Device} {Title}";
 
+    private static readonly (string Original, string Key)[] SensorNames =
+    [
+        ("GPU Hot Spot", "Sensors.GPUHotSpot"),
+        ("GPU Hotspot", "Sensors.GPUHotspot"),
+        ("GPU Memory Junction", "Sensors.GPUMemoryJunction"),
+        ("GPU Memory", "Sensors.GPUMemory"),
+        ("CPU Core", "Sensors.CPUCore"),
+        ("GPU Core", "Sensors.GPUCore"),
+        ("Read Rate", "Sensors.ReadRate"),
+        ("Write Rate", "Sensors.WriteRate"),
+        ("Total Activity", "Sensors.TotalActivity"),
+        ("Upload Speed", "Sensors.UploadSpeed"),
+        ("Download Speed", "Sensors.DownloadSpeed"),
+    ];
+
     private string SensorTitle()
     {
         var name = Sensor;
-        if (LanguageManager.CurrentLang.StartsWith("zh"))
-        {
-            name = name.Replace("GPU Hot Spot", "GPU 热点").Replace("GPU Hotspot", "GPU 热点")
-                .Replace("GPU Memory Junction", "显存结温").Replace("GPU Memory", "显存")
-                .Replace("CPU Core", "CPU 核心").Replace("GPU Core", "GPU 核心")
-                .Replace("Read Rate", "读取速度").Replace("Write Rate", "写入速度")
-                .Replace("Total Activity", "总活动时间").Replace("Upload Speed", "上传速度").Replace("Download Speed", "下载速度");
-        }
+        foreach (var (original, key) in SensorNames)
+            if (name.Contains(original, StringComparison.Ordinal))
+                name = name.Replace(original, LanguageManager.T(key), StringComparison.Ordinal);
         var type = Kind switch
         {
             "Clock" or "Load" or "Temperature" or "Power" or "Voltage" or "Control" => LanguageManager.T("Extra." + Kind),
@@ -67,7 +77,7 @@ public sealed record ExtraMetric(string Kind, string Target = "", string Device 
         return end < 0 ? text : text[..end];
     }
 
-    public string Format(float value, string? unitOverride)
+    public string Format(float value, string? unitOverride, bool hideUnit = false)
     {
         if (Kind == "Health") return LanguageManager.T("Extra." + (value switch
         {
@@ -78,7 +88,7 @@ public sealed record ExtraMetric(string Kind, string Target = "", string Device 
         if (unit is "B" or "B/s")
         {
             bool rate = unit == "B/s";
-            if (value >= 1024)
+            if (Math.Abs(value) >= 1024)
             {
                 var parts = MetricUtils.FormatDataSizeParts(value);
                 number = parts.val;
@@ -87,7 +97,7 @@ public sealed record ExtraMetric(string Kind, string Target = "", string Device 
             else number = value.ToString("0.#");
         }
         else number = value.ToString(Kind is "Voltage" or "Current" or "FrameTime" ? "0.###" : "0.##");
-        return number + MetricUtils.GetDisplayUnit(Key, unit, unitOverride);
+        return hideUnit ? number : number + MetricUtils.GetDisplayUnit(Key, unit, unitOverride);
     }
 
     public MonitorItemConfig AddTo(List<MonitorItemConfig> items)

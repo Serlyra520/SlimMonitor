@@ -1,6 +1,6 @@
 using LibreHardwareMonitor.Hardware;
 
-namespace SlimMonitor.src.SystemServices;
+namespace SlimMonitor.SystemServices;
 
 // 仅在展开来源列表或重新建图时调用，由调用方持有硬件锁。
 public static class HardwareScanner

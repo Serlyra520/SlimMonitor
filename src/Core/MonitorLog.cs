@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text;
 
-namespace SlimMonitor.src.Core;
+namespace SlimMonitor.Core;
 
 // 采样和快照均由界面线程发起。样本写入后只读，导出可在后台进行。
 internal sealed class MonitorLog
@@ -121,13 +121,8 @@ internal sealed class MonitorLog
 
     internal static void Export(string path, Sample[] samples, string timestamp)
     {
-        var tmp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, $".{Guid.NewGuid():N}.tmp");
-        try
-        {
-            Write(tmp, Path.GetExtension(path).Equals(".csv", StringComparison.OrdinalIgnoreCase), samples, timestamp);
-            File.Move(tmp, path, true);
-        }
-        finally { File.Delete(tmp); }
+        bool csv = Path.GetExtension(path).Equals(".csv", StringComparison.OrdinalIgnoreCase);
+        AtomicFile.Write(path, tmp => Write(tmp, csv, samples, timestamp));
     }
 
     private static void Write(string path, bool csv, Sample[] samples, string timestamp)

@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace SlimMonitor.src.SystemServices;
+namespace SlimMonitor.SystemServices;
 
 // PDH 英文路径可在不同语言的 Windows 上使用。速率类计数器首轮只建立基准。
 internal sealed class WindowsCounters(string path) : IDisposable
@@ -28,16 +28,24 @@ internal sealed class WindowsCounters(string path) : IDisposable
         }
         if (PdhCollectQueryData(_query) != 0) { Backoff(); return null; }
         uint bytes = 0;
-        if (PdhGetFormattedCounterArray(_counter, DoubleFormat, ref bytes, out _, IntPtr.Zero) != MoreData)
+        uint status = PdhGetFormattedCounterArray(_counter, DoubleFormat, ref bytes, out _, IntPtr.Zero);
+        if (status != MoreData || bytes == 0)
+        {
+            if (status != 0) Backoff();
             return null;
+        }
         if (bytes > _capacity)
         {
             _buffer = Marshal.ReAllocHGlobal(_buffer, checked((nint)bytes));
             _capacity = bytes;
         }
         var buffer = _buffer;
-        if (PdhGetFormattedCounterArray(_counter, DoubleFormat, ref bytes, out uint count, buffer) != 0)
+        status = PdhGetFormattedCounterArray(_counter, DoubleFormat, ref bytes, out uint count, buffer);
+        if (status != 0)
+        {
+            if (status != MoreData) Backoff();
             return null;
+        }
         var result = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < count; i++)
         {

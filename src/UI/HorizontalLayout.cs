@@ -1,4 +1,4 @@
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -29,18 +29,18 @@ namespace SlimMonitor
         private bool _hasBattery;
         private (bool Ac, bool Charging) _power;
         private (bool Ram, bool Vram) _capacityKnown;
-        private static (bool, bool) CapacityKnown => (Settings.DetectedRamTotalGB > 0, Settings.DetectedGpuVramTotalGB > 0);
+        private (bool, bool) CapacityKnown => (_settings.DetectedRamTotalGB > 0, _settings.DetectedGpuVramTotalGB > 0);
 
         public int PanelWidth { get; private set; }
 
-        public HorizontalLayout(Theme t, int initialWidth, LayoutMode mode, Settings? settings = null, Control? target = null)
+        public HorizontalLayout(Theme t, int initialWidth, LayoutMode mode, Settings? settings = null, Control? target = null, int? dpi = null)
         {
             _t = t;
             _mode = mode;
             _settings = settings ?? Settings.Load();
 
             _target = target;
-            _dpiScale = (target?.DeviceDpi ?? 96) / 96f;
+            _dpiScale = (dpi ?? target?.DeviceDpi ?? 96) / 96f;
             _padding = mode == LayoutMode.Taskbar ? (int)Math.Round(12 * _dpiScale) : t.Layout.Padding;
 
             if (mode == LayoutMode.Horizontal)
@@ -69,7 +69,10 @@ namespace SlimMonitor
                 _rowH = single ? taskbarHeight : taskbarHeight / 2;
             }
             int gap = Math.Max(0, (int)Math.Round((taskbar ? style.Gap : _settings.HorizontalItemSpacing) * _dpiScale));
-            int height = _rowH * (single ? 1 : 2);
+            int bar = taskbar ? 0 : (int)Math.Round(_settings.HorizontalBarHeight * _t.Layout.LayoutScale);
+            int extra = bar == 0 ? 0 : bar + Math.Max(2, (int)Math.Round(4 * _t.Layout.LayoutScale));
+            int rowHeight = _rowH + extra;
+            int height = rowHeight * (single ? 1 : 2);
             int limit = taskbar || _settings.HorizontalColumns <= 0 ? cols.Count : _settings.HorizontalColumns;
             int x = _padding, y = padY, count = 0;
             PanelWidth = 2 * _padding;
@@ -77,6 +80,7 @@ namespace SlimMonitor
             foreach (var col in cols)
             {
                 int width = Math.Max(MeasureMetricItem(g, col.Top, style, barFont), MeasureMetricItem(g, col.Bottom, style, barFont));
+                if (!taskbar) width = Math.Min(width, Math.Max(1, availableWidth - 2 * _padding));
                 if (!taskbar && count > 0 && (count == limit || x + width + _padding > availableWidth))
                 {
                     x = _padding;
@@ -88,7 +92,17 @@ namespace SlimMonitor
                 int shift = taskbar && !single ? Math.Min(style.VOff, Math.Max(0, _rowH - 1)) : 0;
                 int top = y + (taskbar ? 1 : 0);
                 col.BoundsTop = new Rectangle(x, top + shift, width, _rowH - shift);
-                col.BoundsBottom = single ? Rectangle.Empty : new Rectangle(x, top + _rowH - shift, width, _rowH);
+                col.BoundsBottom = single ? Rectangle.Empty : new Rectangle(x, top + rowHeight - shift, width, _rowH);
+                col.BarTop = Bar(col.Top, col.BoundsTop);
+                col.BarBottom = Bar(col.Bottom, col.BoundsBottom);
+
+                Rectangle Bar(MetricItem? item, Rectangle row)
+                {
+                    if (bar <= 0 || row.IsEmpty || item == null || item.DashboardKey != null ||
+                        item.BoundConfig?.Source is { } source && source.Unit != "%" && source.Kind != "Temperature")
+                        return Rectangle.Empty;
+                    return new Rectangle(row.Left, row.Bottom + (extra - bar) / 2, row.Width, bar);
+                }
                 PanelWidth = Math.Max(PanelWidth, x + width + _padding);
                 x += width + gap;
                 count++;
@@ -116,8 +130,8 @@ namespace SlimMonitor
             string label = _mode == LayoutMode.Taskbar ? item.ShortLabel : item.Label;
             if (string.IsNullOrWhiteSpace(label))
             {
-                string text = item.TextValue ?? GenerateSampleText(item);
-                return text.Length == 0 ? 0 : Measure(text, labelFont) + 4;
+                string text = GenerateSampleText(item);
+                return text.Length == 0 ? 0 : Measure(text, barFont ?? _t.FontValue) + 4;
             }
             int spacing = _mode == LayoutMode.Taskbar
                 ? style.Inner : _settings.HorizontalInnerSpacing;
@@ -129,17 +143,23 @@ namespace SlimMonitor
         {
             bool taskbar = _mode == LayoutMode.Taskbar;
             string? userFmt = taskbar ? item.BoundConfig?.UnitTaskbar : item.BoundConfig?.UnitPanel;
+            bool hideUnit = (taskbar ? item.BoundConfig?.HideTaskbarUnit : item.BoundConfig?.HidePanelUnit) == true;
             if (item.BoundConfig?.Source is { } extra)
             {
                 if (extra.Kind == "Health") return LanguageManager.T("Extra.Unhealthy");
                 string suffix = extra.Unit switch { "B/s" => "MB/s", "B" => "MB", _ => extra.Unit };
-                return "0000.00" + MetricUtils.GetDisplayUnit(item.Key, suffix, userFmt);
+                string sample = extra.Unit switch
+                {
+                    "%" => "100.00", "B" or "B/s" => "000.00", "°C" => "000.00",
+                    " RPM" or " FPS" => "0000", " ms" => "000.000", _ => "0000.00"
+                };
+                return hideUnit ? sample : sample + MetricUtils.GetDisplayUnit(item.Key, suffix, userFmt);
             }
             // 1. 优先获取 TextValue
             string val = item.TextValue ?? "";
             
             // ★★★ 优化：直接调用 GetUnitStr 获取默认单位 ★★★
-            string rawUnit = MetricUtils.GetUnitStr(item.Key, 0, taskbar ? MetricUtils.UnitContext.Taskbar : MetricUtils.UnitContext.Panel);
+            string rawUnit = MetricUtils.GetUnitStr(item.Key, 75, taskbar ? MetricUtils.UnitContext.Taskbar : MetricUtils.UnitContext.Panel, userFmt, _settings);
 
             if (string.IsNullOrEmpty(val) && !item.Key.StartsWith("DASH.", StringComparison.OrdinalIgnoreCase))
             {
@@ -154,11 +174,11 @@ namespace SlimMonitor
             }
 
             // 2. 处理显示单位 (叠加用户配置)
-            string unit = MetricUtils.GetDisplayUnit(item.Key, rawUnit, userFmt);
+            string unit = hideUnit ? "" : MetricUtils.GetDisplayUnit(item.Key, rawUnit, userFmt);
 
             // 3. 拼接并生成样本 (将所有数字替换为 '0')
             // [Optimization] 使用 string.Create 避免中间数组分配 (Net 8.0+)
-            bool appendUnit = !string.IsNullOrEmpty(unit) && !val.EndsWith(unit);
+            bool appendUnit = !string.IsNullOrEmpty(unit) && !val.EndsWith(unit, StringComparison.Ordinal);
             int totalLen = val.Length + (appendUnit ? unit.Length : 0);
             
             return string.Create(totalLen, (val, unit, appendUnit), (span, state) =>
@@ -209,5 +229,6 @@ namespace SlimMonitor
         // ★★ B 方案新增：上下行布局由 Layout 计算，不再由 Renderer 处理
         public Rectangle BoundsTop = Rectangle.Empty;
         public Rectangle BoundsBottom = Rectangle.Empty;
+        internal Rectangle BarTop, BarBottom;
     }
 }

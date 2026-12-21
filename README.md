@@ -30,7 +30,7 @@
 <td width="48%"><img src="resources/screenshots/automatic.png" alt="双列自动布局示例"></td>
 <td>
 
-**自动布局**　纵向按设备分组，横向支持单行或双行。窗口宽度变化时自动换行。
+**自动布局**　纵向可隐藏分组标题，紧凑排列读数。横向支持单行、双行和进度条，宽度不足时自动换行。
 
 **自由布局**　拖动指标，调整大小、样式和位置，保存多套布局。
 
@@ -42,11 +42,11 @@
 
 右键浮窗、任务栏监控区或托盘图标打开菜单。进入 **设置面板 → 监控浮窗**，可以修改快捷键、开启鼠标穿透或边缘吸附。智能调整样式会根据背景调整配色、字号、缩放和透明度，不保存屏幕图像。关闭后可手动调整主题。
 
-[横向布局](resources/screenshots/horizontal.png)　[自由画布](resources/screenshots/canvas.png)　[八款主题](resources/screenshots/themes.png)　[主题编辑器](resources/screenshots/designer.png)
+[紧凑排列](resources/screenshots/compact.png)　[横向进度条](resources/screenshots/horizontal-bars.png)　[自由画布](resources/screenshots/canvas.png)　[八款主题](resources/screenshots/themes.png)　[主题编辑器](resources/screenshots/designer.png)
 
 ## 选取指标，回看变化
 
-在 **设置面板 → 监控项 → 指标库** 中添加指标。只想看数字时，在名称或单位栏输入一个空格，清空输入框可恢复默认值。
+在 **设置面板 → 监控项 → 指标库** 中添加指标。点击名称或单位旁的眼睛按钮即可单独隐藏，再次点击恢复原来的文字。[查看显示设置](docs/metrics.md#名称单位与分组)
 
 | 类别 | 常用指标 |
 | --- | --- |
@@ -71,7 +71,7 @@
 
 </details>
 
-[v0.2 核验与测试范围](https://github.com/Serlyra520/SlimMonitor/blob/v0.2/docs/reports/2026-12-21-v0.2.md)
+[v0.2 修订版测试范围](https://github.com/Serlyra520/SlimMonitor/blob/master/docs/reports/2026-12-21-v0.2-hotfix.md)
 
 ## 版本更新
 

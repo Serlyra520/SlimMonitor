@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
-using static SlimMonitor.src.SystemServices.WindowsCounters;
+using static SlimMonitor.SystemServices.WindowsCounters;
 
-namespace SlimMonitor.src.SystemServices;
+namespace SlimMonitor.SystemServices;
 
 // 同一帧的 CPU、磁盘和 SMB 数值来自一次 PDH 采样。每个计数器独立判断是否有效。
 public sealed class PerformanceCounterManager : IDisposable

@@ -3,10 +3,10 @@ using System.Reflection;
 using System.Text.Json;
 using LibreHardwareMonitor.Hardware;
 using SlimMonitor;
-using SlimMonitor.src.Core;
-using SlimMonitor.src.SystemServices;
-using SlimMonitor.src.UI.Controls;
-using SlimMonitor.src.UI.Helpers;
+using SlimMonitor.Core;
+using SlimMonitor.SystemServices;
+using SlimMonitor.UI.Controls;
+using SlimMonitor.UI.Helpers;
 using SlimMonitor.ThemeEditor;
 
 internal static class AuditTests
@@ -32,6 +32,29 @@ internal static class AuditTests
         Check(HardwareValueProvider.VramCapacity(8192) == 8 && HardwareValueProvider.VramCapacity(8f * 1073741824) == 8, "VRAM units");
         Check(HardwareRules.IsIntegratedRadeon("AMD Radeon 780M Graphics") && !HardwareRules.IsIntegratedRadeon("Radeon RX 7800 XT"), "Radeon classes");
         Check(!HardwareRules.IsDiscreteArc("Intel Arc 140V") && HardwareRules.IsDiscreteArc("Intel Arc B580"), "Arc token boundaries");
+        Check(HardwareRules.IsDiscreteArc("Intel ArcC770") && !HardwareRules.IsDiscreteArc("Intel Arc UHD"), "Arc compact model");
+        Check(new ExtraMetric("ProcessUp").Format(-2048, null).EndsWith("KB/s", StringComparison.Ordinal), "signed byte rate");
+        Check(MetricUtils.GetType("CUSTOM.SYSTEM.LOAD") == MetricType.Unknown, "exact built-in keys");
+        string suffix = Guid.NewGuid().ToString("N");
+        Check(TraceSessions.TryOwner("SlimMonitor-FPS-456-" + suffix, out int owner) && owner == 456 &&
+            !TraceSessions.TryOwner("SlimMonitor-Net-" + suffix, out _) &&
+            !TraceSessions.TryOwner("Other-FPS-456-" + suffix, out _), "ETW ownership");
+        var strip = new Rectangle(-1000, 10, 1000, 48);
+        Check(TaskbarSpace.Fit([new Rectangle(-650, 10, 440, 48)], strip, -100, -450, 300, 4)
+            == new Rectangle(-954, 10, 300, 48), "avoid centered buttons on secondary display");
+        Check(TaskbarSpace.Fit([strip], strip, -100, -450, 300, 4).IsEmpty, "no taskbar space");
+        using (var host = new Form())
+        {
+            new TaskbarWinHelper(host).ApplyLayeredStyle(Color.Fuchsia, true);
+            Check(!host.IsHandleCreated, "layering waits for handle");
+        }
+        var cpuDevice = Proxy<IHardware>(("HardwareType", HardwareType.Cpu));
+        var gpuDevice = Proxy<IHardware>(("HardwareType", HardwareType.GpuAmd));
+        ISensor Reading(SensorType type, string name) => Proxy<ISensor>(("SensorType", type), ("Name", name));
+        Check(SensorMatcher.Match(cpuDevice, Reading(SensorType.Voltage, "CPU Core VID")) == null &&
+            SensorMatcher.Match(cpuDevice, Reading(SensorType.Voltage, "CPU Vcore")) == "CPU.Voltage", "exclude requested voltages");
+        Check(SensorMatcher.Match(gpuDevice, Reading(SensorType.Temperature, "GPU VR Core")) == null &&
+            SensorMatcher.Match(gpuDevice, Reading(SensorType.Temperature, "GPU Core")) == "GPU.Temp", "exclude GPU regulator temperature");
         var board = Proxy<IHardware>(("HardwareType", HardwareType.Motherboard), ("Name", "Board [A]"));
         var io = Proxy<IHardware>(("HardwareType", HardwareType.SuperIO), ("Name", "Chip"));
         var pc = Proxy<IComputer>(("Hardware", new[] { board, io }));
@@ -53,8 +76,8 @@ internal static class AuditTests
         Check(BatteryService.GetBatteryValue("BAT.Power", new() { ["BAT.Power"] = Sensor("Discharge Rate", 4, 25.4f) }) == -25.4f, "negative discharge");
         Check(MetricUtils.GetValueStr("BAT.Power", -25.4f) == "-25.4" && MetricUtils.GetValueStr("BAT.Current", -101f) == "-101", "symmetric precision");
         Check(MetricUtils.GetProgressValue("NET.Up", 500) < .01 && MetricUtils.GetProgressValue("NET.Up", 0) == 0, "network progress scale");
-        Settings.DetectedGpuVramTotalGB = 8;
-        var metric = new MetricItem { Key = "GPU.VRAM", BoundConfig = new() { Key = "GPU.VRAM" }, Value = 42.5f, DisplayValue = 42.5f };
+        cfg.DetectedGpuVramTotalGB = 8;
+        var metric = new MetricItem(cfg) { Key = "GPU.VRAM", BoundConfig = new() { Key = "GPU.VRAM" }, Value = 42.5f, DisplayValue = 42.5f };
         Check(metric.GetFormattedText(false, "{U}%") == "42.5%" && metric.GetFormattedText(false, "{u}").EndsWith("GB"), "capacity templates");
         metric.Value = null;
         Check(metric.GetFormattedText(false, "MB", true) == "—" && metric.CachedPercent == 0 && metric.CachedColorState == 0, "canvas clears stale values");
@@ -95,7 +118,7 @@ internal static class AuditTests
         theme.DisposeFonts();
         theme.DisposeFonts();
         Check(theme.FontItem.Height > 0, "font reset");
-        Check(LiteNumberInput.TryNumber("1,25", out double number) && number == 1.25 && !LiteNumberInput.TryNumber("1,2.4", out _), "localized numbers");
+        Check(SlimNumberInput.TryNumber("1,25", out double number) && number == 1.25 && !SlimNumberInput.TryNumber("1,2.4", out _), "localized numbers");
         string path = @"C:\" + new string('a',280);
         Check(SlimMonitor.Program.MutexName(path) == SlimMonitor.Program.MutexName(path.ToLowerInvariant()) &&
             SlimMonitor.Program.MutexName(path) != SlimMonitor.Program.MutexName(path + "b"), "stable path mutex");

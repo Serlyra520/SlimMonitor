@@ -1,9 +1,9 @@
 using System.Globalization;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 
-namespace SlimMonitor.src.SystemServices.InfoService;
+namespace SlimMonitor.SystemServices.InfoService;
 
 public sealed class InfoService
 {

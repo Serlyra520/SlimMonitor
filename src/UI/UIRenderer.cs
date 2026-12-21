@@ -1,4 +1,4 @@
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -60,8 +60,8 @@ namespace SlimMonitor
             int gp = t.Layout.GroupPadding;
             
             // 绘制圆角背景
-            UIUtils.FillRoundRect(g, gr.Bounds, t.Layout.GroupRadius, ThemeManager.ParseColor(t.Color.GroupBackground));
-            if (!t.Layout.ShowGroups) return;
+            if (!gr.Background.IsEmpty) UIUtils.FillRoundRect(g, gr.Background, t.Layout.GroupRadius, ThemeManager.ParseColor(t.Color.GroupBackground));
+            if (!t.Layout.ShowGroups || gr.HideTitle) return;
 
             // 绘制组标题 (CPU, GPU...)
             // ★★★ 优化：直接使用缓存的 gr.Label，不再每帧调用 LanguageManager.T ★★★
@@ -93,8 +93,9 @@ namespace SlimMonitor
         {
             if (it.Bounds == Rectangle.Empty) return;
 
-            string label = string.IsNullOrEmpty(it.Label) ? it.Key : it.Label;
-            string valText = it.GetFormattedText(false);
+            string label = it.Label;
+            var display = it.Format(false);
+            string valText = display.Text;
             const TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
                 TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
             var labelRect = it.LabelRect;
@@ -102,14 +103,14 @@ namespace SlimMonitor
             if (labelRect.Width > 0)
                 TextRenderer.DrawText(g, label, t.FontItem, labelRect, ThemeManager.ParseColor(t.Color.TextPrimary), flags);
 
-            Color valColor = it.GetTextColor(t);
+            Color valColor = display.TextColor(t);
 
             TextRenderer.DrawText(g, valText, t.FontValue, it.ValueRect,
                 valColor,
                 flags | TextFormatFlags.Right);
 
             // Bar - 注意：这里调用的是 UIUtils.DrawBar，它现在已经使用了优化的画刷逻辑
-            UIUtils.DrawBar(g, it, t);
+            UIUtils.DrawBar(g, display, t, it.BarRect);
         }
 
         /// <summary>
@@ -120,19 +121,20 @@ namespace SlimMonitor
             if (it.Bounds == Rectangle.Empty) return;
 
             // Label (居中顶部)
-            string label = string.IsNullOrEmpty(it.Label) ? it.Key : it.Label;
+            string label = it.Label;
             
             TextRenderer.DrawText(g, label, t.FontItem, it.LabelRect,
                 ThemeManager.ParseColor(t.Color.TextPrimary),
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
 
             // Value (居中底部)
-            string valText = it.GetFormattedText(false);
-            Color valColor = it.GetTextColor(t);
+            var display = it.Format(false);
+            string valText = display.Text;
+            Color valColor = display.TextColor(t);
 
-            TextRenderer.DrawText(g, valText, t.FontValue, it.ValueRect,
+            TextRenderer.DrawText(g, valText, t.FontValue, label.Length == 0 ? it.Bounds : it.ValueRect,
                 valColor,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.Bottom | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+                TextFormatFlags.HorizontalCenter | (label.Length == 0 ? TextFormatFlags.VerticalCenter : TextFormatFlags.Bottom) | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
         }
 
         // [新增] 绘制纯文本项方法
@@ -141,7 +143,7 @@ namespace SlimMonitor
             if (it.Bounds == Rectangle.Empty) return;
 
             // 1. 绘制左侧标签 (IP)
-            string label = string.IsNullOrEmpty(it.Label) ? it.Key : it.Label;
+            string label = it.Label;
             TextRenderer.DrawText(g, label, t.FontItem, it.LabelRect,
                 ThemeManager.ParseColor(t.Color.TextPrimary),
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
@@ -149,10 +151,11 @@ namespace SlimMonitor
             // 2. 绘制右侧数值 (192.168.x.x)
             // ★★★ 修复：直接使用布局计算好的 ValueRect (已修正为全宽) ★★★
             // 优先调用 GetFormattedText 以支持单位显示
-            string text = it.GetFormattedText(false);
+            var display = it.Format(false);
+            string text = display.Text;
             
             // ★★★ 修改：字体使用 FontItem (与标签一致)，颜色保持 ValueSafe ★★★
-            Color valColor = it.GetTextColor(t);
+            Color valColor = display.TextColor(t);
             TextRenderer.DrawText(g, text, t.FontItem, it.ValueRect,
                 valColor, 
                 TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);

@@ -1,9 +1,9 @@
-using SlimMonitor.src.UI.Controls;
+using SlimMonitor.UI.Controls;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Drawing.Text;
+using SlimMonitor.Core;
 using System.Linq;
 using System.Windows.Forms;
 
@@ -12,6 +12,7 @@ namespace SlimMonitor
     public class TrendChartPoint
     {
         public DateTime Time { get; set; }
+        public float Last { get; set; }
         public float Avg { get; set; }
         public float Max { get; set; }
         public float Min { get; set; }
@@ -56,7 +57,7 @@ namespace SlimMonitor
             set { if (_threshold != value) { _threshold = value; _lines.Clear(); Invalidate(); } }
         }
         public string Title { get; set; } = "";
-        public string EmptyText { get; set; } = "暂无历史数据";
+        public string EmptyText { get; set; } = SlimMonitor.Core.LanguageManager.T("Details.NoHistory");
         public string? HighlightKey => _highlightKey;
 
         public TrendChartControl()
@@ -238,10 +239,7 @@ namespace SlimMonitor
             base.OnPaint(e);
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-
-            using (var back = new SolidBrush(BackColor))
-                g.FillRectangle(back, ClientRectangle);
+            g.FillRectangle(UIUtils.GetBrush(BackColor), ClientRectangle);
 
             if (_series.Count == 0)
             {
@@ -307,32 +305,31 @@ namespace SlimMonitor
             DrawEmptyText(g);
         }
 
-        private void DrawEmptyText(Graphics g)
-        {
-            using var dimBrush = new SolidBrush(_dimTextColor);
-            var size = g.MeasureString(EmptyText, Font);
-            g.DrawString(EmptyText, Font, dimBrush, (Width - size.Width) / 2, (Height - size.Height) / 2);
-        }
+        private const TextFormatFlags TextFlags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix |
+            TextFormatFlags.SingleLine | TextFormatFlags.PreserveGraphicsClipping;
+
+        private void DrawEmptyText(Graphics g) =>
+            TextRenderer.DrawText(g, EmptyText, Font, ClientRectangle, _dimTextColor,
+                TextFlags | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
 
         private void DrawTitleAndLegend(Graphics g)
         {
             _legendHits.Clear();
 
-            var titleBrush = src.Core.UIUtils.GetBrush(_textColor);
             var titleFont = UIFonts.Bold(9);
 
             if (!string.IsNullOrEmpty(Title))
-                g.DrawString(Title, titleFont, titleBrush, S(16), S(12));
+                TextRenderer.DrawText(g, Title, titleFont, new Point(S(16), S(12)), _textColor, TextFlags);
 
             int maxRight = Math.Max(S(180), Width - S(16));
-            int x = string.IsNullOrEmpty(Title) ? S(12) : (int)g.MeasureString(Title, titleFont).Width + S(30);
+            int x = string.IsNullOrEmpty(Title) ? S(12) : TextRenderer.MeasureText(g, Title, titleFont, Size.Empty, TextFlags).Width + S(30);
             int y = S(13);
             int rowHeight = S(22);
             int rows = 1;
 
             foreach (var s in _series)
             {
-                int textWidth = (int)g.MeasureString(s.Label, Font).Width;
+                int textWidth = TextRenderer.MeasureText(g, s.Label, Font, Size.Empty, TextFlags).Width;
                 int itemWidth = Math.Min(S(170), Math.Max(S(82), textWidth + S(48)));
 
                 if (x + itemWidth > maxRight && x > S(16))
@@ -351,19 +348,13 @@ namespace SlimMonitor
                 if (hidden) pen.DashStyle = DashStyle.Dot;
                 g.DrawLine(pen, x, y + S(9), x + S(18), y + S(9));
 
-                var textRect = new RectangleF(x + S(24), y - S(4), itemWidth - S(28), rowHeight);
-                using var brush = new SolidBrush(textColor);
-                using var format = new StringFormat
-                {
-                    Trimming = StringTrimming.EllipsisCharacter,
-                    FormatFlags = StringFormatFlags.NoWrap,
-                    LineAlignment = StringAlignment.Center
-                };
-                g.DrawString(s.Label, Font, brush, textRect, format);
+                var textRect = new Rectangle(x + S(24), y - S(4), itemWidth - S(28), rowHeight);
+                TextRenderer.DrawText(g, s.Label, Font, textRect, hidden ? _dimTextColor : textColor,
+                    TextFlags | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
 
                 if (highlighted)
                 {
-                    using var border = new Pen(Color.FromArgb(120, s.Color), 1);
+                    var border = UIUtils.GetPen(Color.FromArgb(120, s.Color), 1);
                     g.DrawRectangle(border, new Rectangle(x - S(4), y - S(3), itemWidth, rowHeight - S(2)));
                 }
 
@@ -376,9 +367,9 @@ namespace SlimMonitor
 
         private void DrawGrid(Graphics g, Rectangle plot, float minValue, float maxValue, DateTime minTime, DateTime maxTime)
         {
-            using var gridPen = new Pen(_gridColor, 1);
-            using var axisPen = new Pen(_axisColor, 1);
-            using var textBrush = new SolidBrush(_dimTextColor);
+            var gridPen = UIUtils.GetPen(_gridColor, 1);
+            var axisPen = UIUtils.GetPen(_axisColor, 1);
+
 
             g.DrawLine(axisPen, plot.Left, plot.Bottom, plot.Right, plot.Bottom);
 
@@ -390,8 +381,8 @@ namespace SlimMonitor
 
                 float value = maxValue - (maxValue - minValue) * i / ySteps;
                 string text = _visible[0].Unit == "B/s" ? FormatSpeed(value) : FormatAxisValue(value);
-                var size = g.MeasureString(text, Font);
-                g.DrawString(text, Font, textBrush, plot.Left - size.Width - S(6), y - size.Height / 2);
+                TextRenderer.DrawText(g, text, Font, new Rectangle(0, (int)Math.Round(y) - Font.Height,
+                    plot.Left - S(6), Font.Height * 2), _dimTextColor, TextFlags | TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
             }
 
             int xSteps = plot.Width < S(360) || (maxTime - minTime).TotalDays >= 1 ? 2 : 4;
@@ -403,8 +394,9 @@ namespace SlimMonitor
 
                 DateTime t = minTime.AddSeconds((maxTime - minTime).TotalSeconds * i / xSteps);
                 string label = FormatTimeLabel(t, maxTime - minTime);
-                var size = g.MeasureString(label, Font);
-                g.DrawString(label, Font, textBrush, x - size.Width / 2, plot.Bottom + S(8));
+                int width = TextRenderer.MeasureText(g, label, Font, Size.Empty, TextFlags).Width;
+                int left = Math.Clamp((int)Math.Round(x) - width / 2, 0, Math.Max(0, Width - width));
+                TextRenderer.DrawText(g, label, Font, new Point(left, plot.Bottom + S(8)), _dimTextColor, TextFlags);
             }
         }
 
@@ -442,7 +434,7 @@ namespace SlimMonitor
 
                 if (points.Length == 1)
                 {
-                    using var brush = new SolidBrush(color);
+                    var brush = UIUtils.GetBrush(color);
                     float r = highlighted ? SF(4) : SF(3);
                     g.FillEllipse(brush, points[0].X - r, points[0].Y - r, r * 2, r * 2);
                 }
@@ -451,7 +443,7 @@ namespace SlimMonitor
                     using var pen = new Pen(color, width);
                     pen.LineJoin = LineJoin.Round;
                     using var path = new GraphicsPath();
-                    using var dot = new SolidBrush(color);
+                    var dot = UIUtils.GetBrush(color);
                     int first = 0;
                     for (int i = 1; i <= points.Length; i++)
                     {
@@ -477,7 +469,7 @@ namespace SlimMonitor
             if (!_hoverTime.HasValue) return;
 
             float x = TimeToX(_hoverTime.Value, plot, minTime, maxTime);
-            using var linePen = new Pen(_pinned ? UIColors.Primary : UIColors.TextSub, 1);
+            var linePen = UIUtils.GetPen(_pinned ? UIColors.Primary : UIColors.TextSub, 1);
             g.DrawLine(linePen, x, plot.Top, x, plot.Bottom);
 
             var rows = new List<string> { _hoverTime.Value.ToString("MM-dd HH:mm:ss") };
@@ -496,7 +488,7 @@ namespace SlimMonitor
                     continue;
                 }
                 var p = s.Points[lo];
-                using var marker = new SolidBrush(s.Color);
+                var marker = UIUtils.GetBrush(s.Color);
                 float y = ValueToY(p.Avg, plot, minValue, maxValue);
                 g.FillEllipse(marker, x - S(4), y - S(4), S(8), S(8));
                 rows.Add($"{s.Label}   {FormatValue(p.Avg, s.Unit)}");
@@ -504,14 +496,14 @@ namespace SlimMonitor
             if (rows.Count <= 1) return;
 
             int rowHeight = Font.Height + S(6);
-            float width = Math.Min(plot.Width - S(12), rows.Max(r => TextRenderer.MeasureText(r, Font).Width) + S(22));
+            float width = Math.Min(plot.Width - S(12), rows.Max(r => TextRenderer.MeasureText(g, r, Font, Size.Empty, TextFlags).Width) + S(22));
             float height = rows.Count * rowHeight + S(10);
             float left = Math.Max(plot.Left, x + width + S(12) > plot.Right ? x - width - S(12) : x + S(12));
             float top = plot.Top + S(8);
 
-            using var path = src.Core.UIUtils.RoundRect(Rectangle.Round(new RectangleF(left, top, width, height)), S(5));
-            using var bg = new SolidBrush(_tooltipBack);
-            using var border = new Pen(UIColors.Border, 1);
+            using var path = SlimMonitor.Core.UIUtils.RoundRect(Rectangle.Round(new RectangleF(left, top, width, height)), S(5));
+            var bg = UIUtils.GetBrush(_tooltipBack);
+            var border = UIUtils.GetPen(UIColors.Border, 1);
             g.FillPath(bg, path);
             g.DrawPath(border, path);
 
@@ -519,7 +511,7 @@ namespace SlimMonitor
             for (int i = 0; i < rows.Count; i++)
             {
                 TextRenderer.DrawText(g, rows[i], Font, new Rectangle((int)left + S(8), (int)top + S(5) + i * rowHeight,
-                    (int)width - S(16), rowHeight), _textColor, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+                    (int)width - S(16), rowHeight), _textColor, TextFlags | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
             }
         }
 
@@ -550,7 +542,7 @@ namespace SlimMonitor
 
         internal static string FormatSpeed(float bytes) => bytes < 1024
             ? $"{bytes:0.#} B/s"
-            : src.Core.MetricUtils.FormatDataSize(bytes, "/s");
+            : SlimMonitor.Core.MetricUtils.FormatDataSize(bytes, "/s");
 
         private bool IsHighlighted(TrendChartSeries s)
         {

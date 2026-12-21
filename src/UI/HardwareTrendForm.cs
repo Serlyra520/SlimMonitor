@@ -1,7 +1,7 @@
-using SlimMonitor.src.Core;
-using SlimMonitor.src.UI.Controls;
-using LogColumn = SlimMonitor.src.Core.MonitorLog.Column;
-using Sample = SlimMonitor.src.Core.MonitorLog.Sample;
+using SlimMonitor.Core;
+using SlimMonitor.UI.Controls;
+using LogColumn = SlimMonitor.Core.MonitorLog.Column;
+using Sample = SlimMonitor.Core.MonitorLog.Sample;
 
 namespace SlimMonitor;
 
@@ -17,10 +17,10 @@ internal sealed class HardwareTrendForm : Form
         BackColor = UIColors.SidebarBg, Cursor = Cursors.Hand
     };
     private readonly TrendChartControl _chart = new();
-    private readonly LiteComboBox _compare = new();
-    private readonly LiteButton _record = new("", true);
-    private readonly LiteButton _clear = new(T("ClearLog"));
-    private readonly LiteButton _export = new(T("ExportLog"));
+    private readonly SlimComboBox _compare = new();
+    private readonly SlimButton _record = new("", true);
+    private readonly SlimButton _clear = new(T("ClearLog"));
+    private readonly SlimButton _export = new(T("ExportLog"));
     private readonly Label _title = LabelFor(T("LogTitle"), 15, true);
     private readonly Label _status = LabelFor("", 9);
     private readonly Label _metrics = LabelFor(T("LoggedMetrics"), 10, true);
@@ -30,7 +30,7 @@ internal sealed class HardwareTrendForm : Form
     private readonly Label[] _labels = [LabelFor(T("Latest"), 9), LabelFor(T("Mean"), 9),
         LabelFor(T("Peak"), 9), LabelFor(T("Minimum"), 9)];
     private readonly Label[] _numbers = Enumerable.Range(0, 4).Select(_ => LabelFor("—", 15, true)).ToArray();
-    private readonly LiteButton[] _ranges;
+    private readonly SlimButton[] _ranges;
     private static readonly int[] Minutes = [1, 5, 30, 0];
     private int _range = 1, _version = -1;
     private bool _loading, _exporting;
@@ -248,7 +248,7 @@ internal sealed class HardwareTrendForm : Form
         if (primary.Points.Count > 0)
         {
             var points = primary.Points;
-            _numbers[0].Text = Format(_log.Latest(metric.Key), metric.Unit);
+            _numbers[0].Text = Format(primary.Points[^1].Last, metric.Unit);
             _numbers[1].Text = Format((float)(points.Sum(p => (double)p.Avg * p.Count) / points.Sum(p => p.Count)), metric.Unit);
             _numbers[2].Text = Format(points.Max(p => p.Max), metric.Unit);
             _numbers[3].Text = Format(points.Min(p => p.Min), metric.Unit);
@@ -286,6 +286,7 @@ internal sealed class HardwareTrendForm : Form
                 point = new TrendChartPoint { Time = row.Time.LocalDateTime, Min = value, Max = value, BreakBefore = start };
                 series.Points.Add(point);
             }
+            point.Last = value;
             point.Count++;
             point.Avg += (value - point.Avg) / point.Count;
             point.Max = Math.Max(point.Max, value);

@@ -5,10 +5,10 @@ using System.Linq;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using LibreHardwareMonitor.Hardware;
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 
 
-namespace SlimMonitor.src.SystemServices
+namespace SlimMonitor.SystemServices
 {
     public class NetworkManager : IDisposable
     {
@@ -44,6 +44,8 @@ namespace SlimMonitor.src.SystemServices
 
         private void AddressChanged(object? sender, EventArgs e)
         {
+            _singleAdapter = false;
+            _nextAdapterCheck = 0;
             _shouldResetAdapters = true;
         }
 
@@ -107,8 +109,10 @@ namespace SlimMonitor.src.SystemServices
         internal static string Address(NetworkInterface? selected)
         {
             var candidates = selected == null ? NetworkInterface.GetAllNetworkInterfaces()
-                .Where(n => !IsVirtualNetwork(n.Description) && !IsVirtualNetwork(n.Name)) : [selected];
+                .Where(n => !IsVirtualNetwork(n.Description) && !IsVirtualNetwork(n.Name)).OrderByDescending(n => n.GetIPProperties().GatewayAddresses.Count > 0).AsEnumerable() : [selected];
             string? fallback = null;
+            string? preferredV4 = null;
+            int score = -1;
             foreach (var nic in candidates)
             {
                 if (nic.OperationalStatus != OperationalStatus.Up || nic.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
@@ -116,12 +120,20 @@ namespace SlimMonitor.src.SystemServices
                 {
                     var ip = item.Address;
                     if (System.Net.IPAddress.IsLoopback(ip)) continue;
-                    if (ip.AddressFamily == AddressFamily.InterNetwork && !ip.ToString().StartsWith("169.254.", StringComparison.Ordinal))
-                        return ip.ToString();
+                    if (ip.AddressFamily == AddressFamily.InterNetwork)
+                    {
+                        var bytes = ip.GetAddressBytes();
+                        if (bytes[0] == 169 && bytes[1] == 254) continue;
+                        int rank = nic.GetIPProperties().GatewayAddresses.Count > 0 ? 4 : 0;
+                        if (nic.NetworkInterfaceType is NetworkInterfaceType.Wireless80211 or NetworkInterfaceType.Ethernet) rank += 2;
+                        if (bytes[0] == 10 || bytes[0] == 172 && bytes[1] is >= 16 and <= 31 ||
+                            bytes[0] == 192 && bytes[1] == 168) rank++;
+                        if (rank > score) { score = rank; preferredV4 = ip.ToString(); }
+                    }
                     if (ip.AddressFamily == AddressFamily.InterNetworkV6 && !ip.IsIPv6LinkLocal) fallback ??= ip.ToString();
                 }
             }
-            return fallback ?? "";
+            return preferredV4 ?? fallback ?? "";
         }
 
         internal static string? Direction(string name)
@@ -214,6 +226,7 @@ namespace SlimMonitor.src.SystemServices
                 if (cfg.LastAutoNetwork != HardwareScanner.Id(bestHw))
                 {
                     cfg.LastAutoNetwork = HardwareScanner.Id(bestHw);
+                    cfg.AutoDeviceChanged = true;
                     InfoService.InfoService.Instance.InvalidateIP();
                 }
             }
@@ -297,7 +310,7 @@ namespace SlimMonitor.src.SystemServices
                     state.LastNativeDownload = currDown;
                     nativeValid = true;
                 }
-                catch { state.NativeAdapter = null; }
+                catch (Exception ex) { state.NativeAdapter = null; DiagnosticsLog.Write("Network.Adapter", ex); }
             }
 
             // C. 决策时刻
@@ -325,6 +338,17 @@ namespace SlimMonitor.src.SystemServices
 
             // ★★★ [新增] 忽略内网流量 (SMB) ★★★
             // 如果用户开启了此选项，且计数器已就绪，则从总流量中扣除 SMB 流量
+            if (cfg.IgnoreSmbTraffic && Environment.TickCount64 >= _nextAdapterCheck)
+            {
+                _nextAdapterCheck = Environment.TickCount64 + 5000;
+                try
+                {
+                    var active = NetworkInterface.GetAllNetworkInterfaces().Where(n =>
+                        n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback).Take(2).ToArray();
+                    _singleAdapter = active.Length == 1 && active[0].Id == state.NativeAdapter?.Id;
+                }
+                catch (NetworkInformationException ex) { _singleAdapter = false; DiagnosticsLog.Write("Network.Count", ex); }
+            }
             if (cfg.IgnoreSmbTraffic && _singleAdapter)
             {
                 if (_perfManager.IsInitialized)
@@ -357,7 +381,8 @@ namespace SlimMonitor.src.SystemServices
             }
         }
 
-        private bool _singleAdapter;
+        private volatile bool _singleAdapter;
+        private long _nextAdapterCheck;
 
         private void MatchNativeNetworkAdapter(string lhmName, NetworkState state)
         {
@@ -369,8 +394,6 @@ namespace SlimMonitor.src.SystemServices
             {
                 var nics = NetworkInterface.GetAllNetworkInterfaces();
                 
-                _singleAdapter = nics.Count(n => n.OperationalStatus == OperationalStatus.Up &&
-                    n.NetworkInterfaceType != NetworkInterfaceType.Loopback && !IsVirtualNetwork(n.Description)) == 1;
                 var exact = nics.FirstOrDefault(n => n.Name.Equals(lhmName, StringComparison.OrdinalIgnoreCase))
                     ?? nics.FirstOrDefault(n => n.Description.Equals(lhmName, StringComparison.OrdinalIgnoreCase));
                 if (exact != null) { SetNativeAdapter(exact, state); return; }
@@ -384,7 +407,7 @@ namespace SlimMonitor.src.SystemServices
                     if (matches > 2 && matches > tokens.Count * .6) { SetNativeAdapter(nic, state); return; }
                 }
             }
-            catch { state.NativeAdapter = null; }
+            catch (Exception ex) { state.NativeAdapter = null; DiagnosticsLog.Write("Network.Adapter", ex); }
         }
         private static readonly char[] _tokenSeparators = { ' ', '(', ')', '[', ']', '-', '_', '#' };
         // 优化的SplitTokens方法，使用预分配的列表减少内存分配
@@ -397,7 +420,7 @@ namespace SlimMonitor.src.SystemServices
                 state.LastNativeUpload = stats.BytesSent;
                 state.LastNativeDownload = stats.BytesReceived;
             }
-            catch { state.NativeAdapter = null; }
+            catch (Exception ex) { state.NativeAdapter = null; DiagnosticsLog.Write("Network.Adapter", ex); }
         }
 
         private static bool IsVirtualNetwork(string name)
@@ -411,6 +434,6 @@ namespace SlimMonitor.src.SystemServices
 
         private static readonly string[] _upKW = { "upload", "uploaded", "up", "sent", "send", "tx", "transmit" };
         private static readonly string[] _downKW = { "download", "downloaded", "down", "received", "receive", "rx" };
-        private static readonly string[] _virtualNicKW = { "virtual", "vmware", "hyper-v", "hyper v", "vbox", "loopback", "tunnel", "tap", "tun", "bluetooth", "zerotier", "tailscale", "wan miniport", "vethernet", "docker", "wsl", "wireguard", "npcap" };
+        private static readonly string[] _virtualNicKW = { "virtual", "vmware", "hyper-v", "hyper v", "vbox", "host-only", "host only", "vpn", "loopback", "tunnel", "tap", "tun", "bluetooth", "zerotier", "tailscale", "wan miniport", "vethernet", "docker", "wsl", "wireguard", "npcap" };
     }
 }

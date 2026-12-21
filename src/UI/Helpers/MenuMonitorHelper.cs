@@ -1,7 +1,7 @@
-using SlimMonitor.src.Core;
-using SlimMonitor.src.Core.Actions;
+using SlimMonitor.Core;
+using SlimMonitor.Core.Actions;
 
-namespace SlimMonitor.src.UI.Helpers;
+namespace SlimMonitor.UI.Helpers;
 
 public static class MenuMonitorHelper
 {

@@ -1,6 +1,6 @@
 using SlimMonitor;
-using SlimMonitor.src.Core;
-using SlimMonitor.src.Core.Actions;
+using SlimMonitor.Core;
+using SlimMonitor.Core.Actions;
 
 internal static class CalibrationTests
 {
@@ -59,6 +59,11 @@ internal static class CalibrationTests
         cal.Update(cfg, readings, 46000);
         foreach (var rule in HardwareCalibration.Rules)
             Check(rule.Learned(cfg) >= readings[rule.Key] && rule.Learned(cfg) <= rule.Ceiling, rule.Key + " learned");
+        cfg.ManualLimits["CPU.Power"] = 900;
+        cfg.ManualLimits["CPU.Fan"] = 24000;
+        HardwareCalibration.Normalize(cfg);
+        Check(HardwareCalibration.Ceiling("CPU.Power", cfg) == 900 && HardwareCalibration.Limit(cfg,"CPU.Fan") == 24000 &&
+            HardwareCalibration.Ceiling("CPU.Power") == 600, "manual high power and industrial fan ranges");
         cfg.RecordedMaxCpuClock = 0;
         cfg.RecordedMaxGpuPower = 5000;
         cfg.ManualLimits["CPU.Fan"] = -1;

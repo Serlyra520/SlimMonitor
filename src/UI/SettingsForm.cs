@@ -2,15 +2,16 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
-using SlimMonitor.src.Core;
-using SlimMonitor.src.Core.Actions;
-using SlimMonitor.src.UI.Controls;
-using SlimMonitor.src.UI.SettingsPage;
+using SlimMonitor.Core;
+using SlimMonitor.Core.Actions;
+using SlimMonitor.UI.Controls;
+using SlimMonitor.UI.SettingsPage;
 
-namespace SlimMonitor.src.UI
+namespace SlimMonitor.UI
 {
     public class SettingsForm : Form
     {
+        private bool _originalLogEnabled;
         private Settings _cfg; // Live Settings
         private Settings _draftCfg; // Draft Settings
         private UIController _ui;
@@ -20,7 +21,7 @@ namespace SlimMonitor.src.UI
         private MetricPicker? _picker;
         private readonly Label _heading = new();
         private Control? _presetBar;
-        private LiteButton _library = null!;
+        private SlimButton _library = null!;
         private FlowLayoutPanel _pnlNavContainer = null!;
         private BufferedPanel _pnlContent = null!;
         
@@ -36,6 +37,7 @@ namespace SlimMonitor.src.UI
             
             // ★★★ Draft 机制核心：创建深拷贝 ★★★
             _draftCfg = _cfg.DeepClone();
+            _originalLogEnabled = _cfg.LogEnabled;
             
             InitializeComponent(); 
             
@@ -49,7 +51,7 @@ namespace SlimMonitor.src.UI
 
             var screen = Screen.FromPoint(Cursor.Position).WorkingArea;
             UIFonts.ScreenFactor = Helpers.AdaptiveAppearance.TextFactor(screen, UIUtils.ScaleFactor);
-            _library = new LiteButton(LanguageManager.T("Extra.Library"));
+            _library = new SlimButton(LanguageManager.T("Extra.Library"));
             DoubleBuffered = true;
             Text = LanguageManager.T("Menu.SettingsPanel");
             Icon = Properties.Resources.AppIcon;
@@ -92,12 +94,12 @@ namespace SlimMonitor.src.UI
                 Dock = DockStyle.Right, AutoSize = true, FlowDirection = FlowDirection.RightToLeft,
                 Padding = UIUtils.S(new Padding(0, 10, 18, 0)), WrapContents = false
             };
-            var btnOk = new LiteButton(LanguageManager.T("Menu.OK"), true);
-            var btnCancel = new LiteButton(LanguageManager.T("Menu.Cancel"), false);
-            var btnApply = new LiteButton(LanguageManager.T("Menu.Apply"), false);
-            var btnReset = new LiteButton(LanguageManager.T("Menu.Reset"), false) { ForeColor = UIColors.TextSub, BackColor = UIColors.MainBg };
+            var btnOk = new SlimButton(LanguageManager.T("Menu.OK"), true);
+            var btnCancel = new SlimButton(LanguageManager.T("Menu.Cancel"), false);
+            var btnApply = new SlimButton(LanguageManager.T("Menu.Apply"), false);
+            var btnReset = new SlimButton(LanguageManager.T("Menu.Reset"), false) { ForeColor = UIColors.TextSub, BackColor = UIColors.MainBg };
 
-            btnOk.Click += async (s, e) => { if (!await ApplySettings()) return; this.DialogResult = DialogResult.OK; this.Close(); };
+            btnOk.Click += async (s, e) => { if (!await ApplySettings(closeAfter: true) || IsDisposed) return; this.DialogResult = DialogResult.OK; this.Close(); };
             btnCancel.Click += (s, e) => { this.DialogResult = DialogResult.Cancel; this.Close(); };
             btnApply.Click += async (s, e) => await ApplySettings();
             
@@ -189,7 +191,7 @@ namespace SlimMonitor.src.UI
             AddNav("Taskbar", LanguageManager.T("Menu.TaskbarSettings"), static () => new TaskbarPage());
             AddNav("Monitor", LanguageManager.T("Menu.MonitorItemDisplay"), static () => new MonitorPage());
             AddNav("Threshold", LanguageManager.T("Menu.Thresholds"), static () => new ThresholdPage());
-            AddNav("System", LanguageManager.T("Menu.SystemHardwar"), static () => new SystemHardwarPage());
+            AddNav("System", LanguageManager.T("Menu.SystemHardwar"), static () => new SystemHardwarePage());
 
             _pnlNavContainer.PerformLayout();
         }
@@ -207,7 +209,7 @@ namespace SlimMonitor.src.UI
                 "MainPanel" => "\uE7F4", "Canvas" => "\uE91B", "Taskbar" => "\uE737",
                 "Monitor" => "\uE8FD", "Threshold" => "\uEA8F", _ => "\uE713"
             };
-            var btn = new LiteNavBtn(text, glyph) { Tag = key };
+            var btn = new SlimNavBtn(text, glyph) { Tag = key };
             btn.Click += (s, e) => SwitchPage(key);
             _pnlNavContainer.Controls.Add(btn);
         }
@@ -238,7 +240,7 @@ namespace SlimMonitor.src.UI
                     _heading.Controls.Add(_presetBar);
                 }
                 if (_presetBar != null) _presetBar.Visible = page is CanvasPage;
-                foreach (var button in _pnlNavContainer.Controls.OfType<LiteNavBtn>())
+                foreach (var button in _pnlNavContainer.Controls.OfType<SlimNavBtn>())
                 {
                     bool active = Equals(button.Tag, key);
                     if (active) _heading.Text = button.Text;
@@ -251,7 +253,16 @@ namespace SlimMonitor.src.UI
             finally { _pnlContent.ResumeLayout(true); }
         }
 
-        private async Task<bool> ApplySettings()
+        internal void MergeDraft()
+        {
+            // 日志窗口可独立启停。只有用户在本窗口更改了开关，才提交草稿中的值。
+            if (_draftCfg.LogEnabled == _originalLogEnabled) _draftCfg.LogEnabled = _cfg.LogEnabled;
+            SettingsChanger.Merge(_cfg, _draftCfg);
+            _originalLogEnabled = _cfg.LogEnabled;
+            if (_pages["System"].IsValueCreated) _pages["System"].Value.OnShow();
+        }
+
+        private async Task<bool> ApplySettings(bool closeAfter = false)
         {
             bool oldAutoStart = _cfg.AutoStart;
             bool languageChanged = _cfg.Language != _draftCfg.Language;
@@ -281,7 +292,7 @@ namespace SlimMonitor.src.UI
             if (oldAutoStart != _draftCfg.AutoStart)
             {
                 Enabled = false;
-                try { await Task.Run(() => SlimMonitor.src.SystemServices.AutoStart.Set(_draftCfg.AutoStart)); }
+                try { await Task.Run(() => SlimMonitor.SystemServices.AutoStart.Set(_draftCfg.AutoStart)); }
                 catch (Exception ex)
                 {
                     _mainForm.TryHotkey(_cfg.OverlayHotkey);
@@ -294,15 +305,14 @@ namespace SlimMonitor.src.UI
             }
 
             // 2. 合并变更到 Live Settings
-            SettingsChanger.Merge(_cfg, _draftCfg);
-
+            MergeDraft();
 
             // 3. 持久化保存
             _cfg.Save();
             
             // 4. 应用副作用 (刷新界面)
             AppActions.ApplyAllSettings(_cfg, _mainForm, _ui);
-            if (languageChanged)
+            if (languageChanged && !closeAfter)
             {
                 string page = _currentKey;
                 Close();

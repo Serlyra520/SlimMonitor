@@ -18,6 +18,6 @@ SlimMonitor 支持 Windows 10 和 11 x64。运行安装包或主程序时需要�
 
 ## 更新与卸载
 
-自动检查只向 GitHub 请求 [SlimMonitor 最新正式版](https://github.com/Serlyra520/SlimMonitor/releases/latest) 的版本信息，无需登录，不发送传感器读数或日志。检查失败时可在“关于 SlimMonitor”中重试。更新安装版时先退出程序，可在轻量和离线安装包间切换。
+自动检查只向 GitHub 请求 [SlimMonitor 最新正式版](https://github.com/Serlyra520/SlimMonitor/releases/latest) 的版本信息，无需登录，不发送传感器读数或日志。检查失败时可在“关于 SlimMonitor”中重试。版本检查只比较版本号。同版本修订包请从发布页手动下载。更新安装版时先导出需要保留的监控日志并退出程序，可在轻量和离线安装包间切换。
 
 卸载保留个人数据和单独安装的 PawnIO 驱动。需要备份时请保存个人数据目录及手动导出的日志。

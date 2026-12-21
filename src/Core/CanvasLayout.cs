@@ -2,11 +2,18 @@ namespace SlimMonitor;
 
 public enum CanvasStyle { Meter, Pair, Value, Stack }
 
-public sealed record CanvasMetric
+public sealed record CanvasMetric : System.Text.Json.Serialization.IJsonOnDeserialized
 {
     public string Key { get; init; } = "";
     public string Label { get; set; } = "";
     public string Unit { get; set; } = "";
+    public bool? HideLabel { get; set; }
+    public bool? HideUnit { get; set; }
+    void System.Text.Json.Serialization.IJsonOnDeserialized.OnDeserialized()
+    {
+        if (Label is { Length: > 0 } && string.IsNullOrWhiteSpace(Label)) { Label = ""; HideLabel = true; }
+        if (Unit is { Length: > 0 } && string.IsNullOrWhiteSpace(Unit)) { Unit = ""; HideUnit = true; }
+    }
     public string Color { get; set; } = "";
     public int Size { get; set; } = 12;
     public CanvasStyle Style { get; set; }

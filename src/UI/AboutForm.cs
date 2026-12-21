@@ -1,16 +1,16 @@
-using SlimMonitor.src.Core;
-using SlimMonitor.src.SystemServices;
-using SlimMonitor.src.UI.Controls;
-using SlimMonitor.src.UI.Helpers;
-using static SlimMonitor.src.Core.UIUtils;
+using SlimMonitor.Core;
+using SlimMonitor.SystemServices;
+using SlimMonitor.UI.Controls;
+using SlimMonitor.UI.Helpers;
+using static SlimMonitor.Core.UIUtils;
 
 namespace SlimMonitor;
 
 public class AboutForm : Form
 {
     private readonly Settings _cfg = Settings.Load();
-    private readonly LiteButton _check = new(T("Check"), true);
-    private readonly LiteLink _download = new(T("Open"), () => SystemActions.OpenUrl(ReleaseUpdates.Releases));
+    private readonly SlimButton _check = new(T("Check"), true);
+    private readonly SlimLink _download = new(T("Open"), () => SystemActions.OpenUrl(ReleaseUpdates.Releases));
     private readonly Label _status = new() { AutoSize = true, ForeColor = UIColors.TextSub };
     private static string T(string key) => LanguageManager.T("Updates." + key);
 
@@ -30,13 +30,13 @@ public class AboutForm : Form
             ForeColor = UIColors.TextMain, AutoSize = true, Location = new Point(S(92), S(18)) });
         Controls.Add(new Label { Text = "v" + ReleaseUpdates.Current, AutoSize = true,
             ForeColor = UIColors.TextSub, Location = new Point(S(95), S(54)) });
-        Controls.Add(new LiteLink("GitHub", () => SystemActions.OpenUrl(ReleaseUpdates.Project))
+        Controls.Add(new SlimLink("GitHub", () => SystemActions.OpenUrl(ReleaseUpdates.Project))
             { Location = new Point(S(383), S(35)) });
 
         void Credit(int y, string label, string name, string url)
         {
             Controls.Add(new Label { Text = label, ForeColor = UIColors.TextSub, AutoSize = true, Location = new Point(S(24), S(y)) });
-            Controls.Add(new LiteLink(name, () => SystemActions.OpenUrl(url)) { Location = new Point(S(114), S(y)) });
+            Controls.Add(new SlimLink(name, () => SystemActions.OpenUrl(url)) { Location = new Point(S(114), S(y)) });
         }
         Credit(98, T("Author"), "Serlyra", "https://github.com/Serlyra520");
         Credit(129, T("Source"), "© 2025 Diorser / LiteMonitor Project", "https://github.com/Diorser/LiteMonitor");
@@ -58,12 +58,20 @@ public class AboutForm : Form
                 if (result.Tag != null) ReleaseUpdates.Remember(_cfg, result.Tag);
                 ShowResult(result.Tag);
                 if (result.Tag == null && result.Status is int status) _status.Text += $" (HTTP {status})";
-                foreach (var form in Application.OpenForms.OfType<MainForm>().ToArray()) form.RebuildMenus();
+                if (result.Tag != null)
+                    foreach (var form in Application.OpenForms.OfType<MainForm>().ToArray()) form.RebuildMenus();
             }
             catch (Exception ex) { DiagnosticsLog.Write("About", ex); }
             finally { if (!IsDisposed) _check.Enabled = true; }
         };
         footer.Controls.AddRange([_status, _download, _check]);
+        _check.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
+        _download.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
+        footer.Resize += (_, _) =>
+        {
+            _status.MaximumSize = new Size(Math.Max(1, footer.Width - 2 * _status.Left), _check.Top - _status.Top);
+            _check.Left = footer.ClientSize.Width - _check.Width - _download.Left;
+        };
         Controls.Add(footer);
         ShowResult(_cfg.LatestRelease);
         AcceptButton = _check;
@@ -71,7 +79,7 @@ public class AboutForm : Form
 
     private void ShowResult(string? tag)
     {
-        _status.Text = tag == null ? T("Failed") : tag == "" ? "GitHub Releases" :
+        _status.Text = tag == null ? T("Failed") : tag == "" ? LanguageManager.T("Details.Releases") :
             ReleaseUpdates.Available(_cfg) == null ? T("Latest") : string.Format(T("Found"), tag);
         _status.ForeColor = tag == null ? UIColors.TextWarn : UIColors.TextMain;
     }

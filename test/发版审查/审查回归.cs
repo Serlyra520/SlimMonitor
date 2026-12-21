@@ -2,8 +2,8 @@ using System.Collections;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using SlimMonitor;
-using SlimMonitor.src.Core;
-using SlimMonitor.src.SystemServices;
+using SlimMonitor.Core;
+using SlimMonitor.SystemServices;
 using LibreHardwareMonitor.Hardware;
 
 internal static class Program
@@ -106,14 +106,14 @@ internal static class Program
     {
         var cfg = Settings.Load();
         cfg.MemoryDisplayMode = 1;
-        Settings.DetectedRamTotalGB = 32;
-        Settings.DetectedGpuVramTotalGB = 8;
+        cfg.DetectedRamTotalGB = 32;
+        cfg.DetectedGpuVramTotalGB = 8;
         foreach (string key in new[] { "MEM.Load", "GPU.VRAM" })
         {
             string expectedCapacity = key == "MEM.Load" ? "16.0" : "4.00";
-            Check(MetricUtils.GetValueStr(key, 50, false, "%") == "50.0", "百分号单位未保留百分比数值");
-            Check(MetricUtils.GetValueStr(key, 50, false, "{u}") == expectedCapacity, "默认容量转换错误");
-            var item = new MetricItem { Key = key, DisplayValue = 50, BoundConfig = new MonitorItemConfig { Key = key, UnitPanel = "%", UnitTaskbar = "{u}" } };
+            Check(MetricUtils.GetValueStr(key, 50, "%", cfg) == "50.0", "百分号单位未保留百分比数值");
+            Check(MetricUtils.GetValueStr(key, 50, "{u}", cfg) == expectedCapacity, "默认容量转换错误");
+            var item = new MetricItem(cfg) { Key = key, DisplayValue = 50, BoundConfig = new MonitorItemConfig { Key = key, UnitPanel = "%", UnitTaskbar = "{u}" } };
             Check(item.GetFormattedText(false) == "50.0%", "面板格式化不一致");
             Check(item.GetFormattedText(true) == expectedCapacity + "GB", "任务栏格式化不一致");
         }

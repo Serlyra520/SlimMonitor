@@ -1,4 +1,4 @@
-namespace SlimMonitor.src.Core;
+namespace SlimMonitor.Core;
 
 // 根据背景生成配色。名称使用低彩度的中性色，数字使用与名称错开明度的高彩度色。
 internal static class SmartColors

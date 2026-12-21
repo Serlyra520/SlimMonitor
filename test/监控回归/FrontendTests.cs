@@ -1,9 +1,9 @@
 using System.Reflection;
 using SlimMonitor;
-using SlimMonitor.src.Core;
-using SlimMonitor.src.Core.Actions;
-using SlimMonitor.src.UI;
-using SlimMonitor.src.UI.Controls;
+using SlimMonitor.Core;
+using SlimMonitor.Core.Actions;
+using SlimMonitor.UI;
+using SlimMonitor.UI.Controls;
 using SlimMonitor.ThemeEditor;
 
 internal static class FrontendTests
@@ -36,7 +36,7 @@ internal static class FrontendTests
             settings.SwitchPage(key);
             Application.DoEvents();
         }
-        var smart = Children(settings).OfType<LiteCheck>().Single(c => c.AccessibleName == "智能调整样式");
+        var smart = Children(settings).OfType<SlimCheck>().Single(c => c.AccessibleName == "智能调整样式");
         var opacity = Children(settings).OfType<ComboBox>().Single(c => c.AccessibleName == "透明度");
         var manual = opacity.Text;
         var scale = Children(settings).OfType<ComboBox>().Single(c => c.AccessibleName == LanguageManager.T("Menu.Scale"));
@@ -50,7 +50,7 @@ internal static class FrontendTests
             "smart style locks manual theme and editor");
         Check(draft.SmartStyle && !live.SmartStyle && !opacity.Enabled && opacity.Text == "自动模式", "style draft and automatic opacity");
         Switch("Taskbar");
-        var colorToggle = Children(settings).OfType<LiteCheck>().Single(c => c.AccessibleName == LanguageManager.T("Menu.TaskbarCustomColors"));
+        var colorToggle = Children(settings).OfType<SlimCheck>().Single(c => c.AccessibleName == LanguageManager.T("Menu.TaskbarCustomColors"));
         Check(!colorToggle.Enabled, "smart taskbar colors");
         Switch("MainPanel");
         smart.Checked = false;
@@ -98,7 +98,7 @@ internal static class FrontendTests
         mode.SelectedIndex = 1;
         Switch("Canvas");
         Check(Field<ComboBox>(page, "_style").SelectedIndex == (int)CanvasStyle.Value, "style preserved");
-        var presets = Field<LiteComboBox>(page, "_presets");
+        var presets = Field<SlimComboBox>(page, "_presets");
         using (var timer = new System.Windows.Forms.Timer { Interval = 90 })
         {
             timer.Tick += (_, _) =>
@@ -148,10 +148,10 @@ internal static class FrontendTests
         Children(cancelled).OfType<Button>().Single(b => b.Text == "取消").PerformClick();
         Check(cancelled.IsDisposed && settings.Visible && settings.CancelButton != null, "cancel picker without closing settings");
         var asyncPicker = OpenLibrary();
-        Children(asyncPicker).OfType<LiteButton>().Single(b => Equals(b.Tag, "Network")).PerformClick();
+        Children(asyncPicker).OfType<SlimButton>().Single(b => Equals(b.Tag, "Network")).PerformClick();
         Field<TextBox>(asyncPicker, "_address").Text = "127.0.0.1";
-        Children(asyncPicker).OfType<LiteButton>().Single(b => Equals(b.Tag, "Sensors")).PerformClick();
-        Children(asyncPicker).OfType<LiteButton>().Single(b => Equals(b.Tag, "System")).PerformClick();
+        Children(asyncPicker).OfType<SlimButton>().Single(b => Equals(b.Tag, "Sensors")).PerformClick();
+        Children(asyncPicker).OfType<SlimButton>().Single(b => Equals(b.Tag, "System")).PerformClick();
         asyncPicker.Cancel();
         Application.DoEvents();
         Check(asyncPicker.IsDisposed && settings.Visible, "close during background query and reopen");
@@ -199,25 +199,38 @@ internal static class FrontendTests
             typeof(DataGridView).GetMethod("OnCellClick", BindingFlags.NonPublic | BindingFlags.Instance)!
                 .Invoke(grid, [new DataGridViewCellEventArgs(column, row)]);
         int fpsRow = Enumerable.Range(0, grid.RowCount).Single(i => grid[0, i].Value?.ToString() == "实时帧率");
-        Edit(2, fpsRow, " ");
+        Edit(2, fpsRow, " fps");
+        ClickCell(7, fpsRow);
+        ClickCell(7, fpsRow);
         var applied = live.DeepClone();
         SettingsChanger.Merge(applied, draft);
         var fpsConfig = applied.DeepClone().MonitorItems.Single(m => m.Key == "FPS");
         var fps = new MetricItem { Key = "FPS", BoundConfig = fpsConfig, DisplayValue = 144, Value = 144 };
-        Check(fpsConfig.UnitPanel == "" && fps.GetFormattedText(false) == "144",
-            "space hides FPS in both overlay directions after apply and reload");
+        Check(fpsConfig.HidePanelUnit && fpsConfig.UnitPanel == " fps" && fps.GetFormattedText(false) == "144",
+            "unit button preserves custom suffix on both desktop layouts");
         Check(fps.GetFormattedText(true) == "144F", "independent taskbar FPS unit");
+        fpsConfig.HidePanelUnit = false;
+        Check(fps.GetFormattedText(false) == "144 fps", "restoring a hidden unit retains custom text");
         fpsConfig.UnitPanel = null;
         Check(fps.GetFormattedText(false) == "144 FPS", "empty input restores panel default");
-        fpsConfig.UnitTaskbar = "";
+        fpsConfig.HideTaskbarUnit = true;
         Check(fps.GetFormattedText(false) == "144 FPS" && fps.GetFormattedText(true) == "144", "taskbar unit cannot hide overlay FPS");
         fpsConfig.UnitPanel = " Hz";
         Check(fps.GetFormattedText(false) == "144 Hz" && fps.GetFormattedText(true) == "144", "explicit overlay unit overrides compact fallback");
         grid.FirstDisplayedScrollingRowIndex = 0;
         Edit(1, 0, "概览");
         Edit(1, 1, "设备名");
+        ClickCell(6, 1);
+        ClickCell(7, 1);
+        ClickCell(6, 0);
+        Check(first.HidePanelLabel && !first.HideTaskbarLabel && draft.HiddenGroupTitles.Contains(first.UIGroup), "label and group buttons");
+        var titles = Field<SlimButton>(panel, "_titles");
+        titles.PerformClick();
+        Check(draft.MonitorItems.All(m => draft.HiddenGroupTitles.Contains(m.UIGroup)), "hide all group titles");
+        titles.PerformClick();
+        Check(draft.HiddenGroupTitles.Count == 0, "restore group titles");
         Edit(2, 1, " ");
-        Check(first.UserLabel == "设备名" && first.UnitPanel == "" && draft.GroupAliases[first.UIGroup] == "概览",
+        Check(first.UserLabel == "设备名" && first.HidePanelUnit && first.UnitPanel == null && draft.GroupAliases[first.UIGroup] == "概览",
             "edit group, label and hidden unit");
         ClickCell(3, 0);
         Check(group.All(m => m.VisibleInPanel), "enable group");
@@ -228,12 +241,12 @@ internal static class FrontendTests
         Field<Button>(panel, "_barTab").PerformClick();
         VerifyEdges("clean taskbar column edges");
         int barFps = Enumerable.Range(0, grid.RowCount).Single(i => grid[0, i].Value?.ToString() == "实时帧率");
-        Edit(2, barFps, " ");
+        ClickCell(7, barFps);
         SettingsChanger.Merge(applied, draft);
         fps.BoundConfig = applied.DeepClone().MonitorItems.Single(m => m.Key == "FPS");
-        Check(fps.GetFormattedText(true) == "144", "space hides FPS in taskbar after apply and reload");
+        Check(fps.GetFormattedText(true) == "144", "button hides FPS in taskbar after apply and reload");
         grid.FirstDisplayedScrollingRowIndex = 0;
-        Field<LiteCheck>(panel, "_onlyVisible").Checked = true;
+        Field<SlimCheck>(panel, "_onlyVisible").Checked = true;
         int shown = draft.MonitorItems.Count(m => m.VisibleInTaskbar);
         Check(grid.RowCount == shown && shown > 1, "taskbar visibility filter");
         Edit(1, 0, "负载");
@@ -270,12 +283,12 @@ internal static class FrontendTests
             "removed task manager and restart tools");
         Check(tools.All(k => Children(settings).OfType<Button>().Any(b => b.Visible && b.Text == LanguageManager.T("Menu." + k))),
             "system tools accessible from settings");
-        Children(settings).OfType<LiteCheck>().Single(c => c.AccessibleName == "监控日志").Checked = true;
+        Children(settings).OfType<SlimCheck>().Single(c => c.AccessibleName == "监控日志").Checked = true;
         Check(Children(settings).OfType<NumericUpDown>().Count(n => n.Visible) == 3 && draft.LogEnabled, "log options");
         var expand = Children(settings).OfType<Button>().Where(b => b.Visible && b.Text == "展开").ToArray();
         foreach (var button in expand) button.PerformClick();
         Application.DoEvents();
-        var powerLimit = Children(settings).OfType<LiteNumberInput>().Single(c =>
+        var powerLimit = Children(settings).OfType<SlimNumberInput>().Single(c =>
             c.Visible && c.AccessibleName == LanguageManager.T("Items.CPU.Power")).Inner;
         Check(powerLimit.Text == "" && powerLimit.PlaceholderText == "65", "automatic limit shown as placeholder");
         powerLimit.Text = "120";
@@ -324,11 +337,24 @@ internal static class FrontendTests
             Check(Children(direct).Any(c => c.GetType().Name == "TaskbarPage" && c.Visible)
                 && !Children(direct).Any(c => c.GetType().Name == "MainPanelPage"), "direct taskbar settings");
         }
+        foreach (bool initial in new[] { true, false })
+        {
+            var runtime = new Settings { LogEnabled = initial };
+            runtime.InitDefaultItems();
+            using var dialog = new SettingsForm(runtime, null!, null!, "System");
+            var logDraft = Field<Settings>(dialog, "_draftCfg");
+            runtime.LogEnabled = !initial;
+            dialog.MergeDraft();
+            Check(runtime.LogEnabled == !initial && logDraft.LogEnabled == !initial, $"live recording change from {initial}");
+            logDraft.LogEnabled = initial;
+            dialog.MergeDraft();
+            Check(runtime.LogEnabled == initial, $"settings recording change to {initial}");
+        }
         using var editor = new ThemeEditorForm(live, _ => { }) { Opacity = 0 };
         editor.Show();
         var save = Children(editor).OfType<Button>().Single(b => b.Text == "保存并使用");
         Check(save.Parent!.ClientRectangle.Contains(save.Bounds), "save action fits");
-        var themes = Field<LiteComboBox>(editor, "_themes");
+        var themes = Field<SlimComboBox>(editor, "_themes");
         editor.GetType().GetMethod("LoadTheme", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(editor, ["松墨"]);
         var dark = editor.BackColor;
         foreach (string tab in new[] { "字体", "布局", "颜色" })

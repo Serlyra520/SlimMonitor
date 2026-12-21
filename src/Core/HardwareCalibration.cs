@@ -1,10 +1,14 @@
-namespace SlimMonitor.src.Core;
+namespace SlimMonitor.Core;
 
 // 每个指标独立确认峰值。自动上限和手动上限分开保存，切回自动时可继续使用学习结果。
 internal sealed class HardwareCalibration
 {
     internal sealed record Rule(string Key, string Unit, int Ceiling, int Step,
-        Func<Settings, float> Learned, Action<Settings, float> Set);
+        Func<Settings, float> Learned, Action<Settings, float> Set)
+    {
+        // 自动校准过滤孤立的高读数。高功率设备和高速工业扇可手动扩展量程。
+        internal int ManualCeiling => Unit switch { "RPM" => 100000, "W" => 10000, _ => 20000 };
+    }
 
     internal static readonly Rule[] Rules =
     [
@@ -21,7 +25,12 @@ internal sealed class HardwareCalibration
     private static readonly Dictionary<string, Rule> ByKey = Rules.ToDictionary(r => r.Key);
     private readonly Dictionary<string, (long Time, int Count, float Minimum)> _peaks = new();
 
-    internal static int Ceiling(string key) => ByKey[key].Ceiling;
+    internal static float Ceiling(string key, Settings? settings = null)
+    {
+        var rule = ByKey[key];
+        return settings != null && settings.ManualLimits.TryGetValue(key, out float value) &&
+            value > rule.Ceiling && value <= rule.ManualCeiling ? value : rule.Ceiling;
+    }
 
     internal static bool Supports(string key) => ByKey.ContainsKey(key);
 
@@ -29,7 +38,11 @@ internal sealed class HardwareCalibration
     {
         if (settings.ManualLimits.TryGetValue(key, out float limit) && float.IsFinite(limit) && limit > 0)
             return limit;
-        return ByKey.TryGetValue(key, out var rule) ? rule.Learned(settings) : 1;
+        return key switch
+        {
+            "CPU.Voltage" => 1.6f, "BAT.Power" => 100f, "BAT.Voltage" => 20f, "BAT.Current" => 5f,
+            _ => ByKey.TryGetValue(key, out var rule) ? rule.Learned(settings) : 1
+        };
     }
 
     internal static void Normalize(Settings settings)
@@ -38,7 +51,7 @@ internal sealed class HardwareCalibration
         Settings? defaults = null;
         foreach (var rule in Rules)
         {
-            if (settings.ManualLimits.TryGetValue(rule.Key, out float manual) && (!float.IsFinite(manual) || manual < 1 || manual > rule.Ceiling))
+            if (settings.ManualLimits.TryGetValue(rule.Key, out float manual) && (!float.IsFinite(manual) || manual < 1 || manual > rule.ManualCeiling))
                 settings.ManualLimits.Remove(rule.Key);
             var value = rule.Learned(settings);
             if (!float.IsFinite(value) || value <= 0 || value > rule.Ceiling)

@@ -1,11 +1,11 @@
 using System.Drawing.Drawing2D;
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 
-namespace SlimMonitor.src.UI.Controls;
+namespace SlimMonitor.UI.Controls;
 
 internal sealed class MonitorMenuRenderer : ToolStripRenderer
 {
-    private static readonly Font Icons = new("Segoe MDL2 Assets", 10);
+
     private static readonly MonitorMenuRenderer Shared = new();
 
     internal static void Style(ToolStripDropDownMenu menu)
@@ -67,11 +67,11 @@ internal sealed class MonitorMenuRenderer : ToolStripRenderer
         if (e.Item is not ToolStripMenuItem item) { base.OnRenderItemText(e); return; }
         int width = item.Width;
         int height = item.Height, left = UIUtils.S(38), right = UIUtils.S(28);
-        var ink = !item.Enabled ? UIColors.TextSub : item.Selected ? UIColors.Primary : UIColors.TextMain;
+        var ink = !item.Enabled ? SystemColors.GrayText : item.Selected ? UIColors.Primary : UIColors.TextMain;
         const TextFormatFlags flags = TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter |
             TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
         if (!item.Checked && item.Tag is string glyph && glyph.Length != 0)
-            TextRenderer.DrawText(e.Graphics, glyph, Icons, new Rectangle(UIUtils.S(10),0,UIUtils.S(24),height),
+            TextRenderer.DrawText(e.Graphics, glyph, UIUtils.GetFont("Segoe MDL2 Assets", 10, false), new Rectangle(UIUtils.S(10),0,UIUtils.S(24),height),
                 item.Selected ? UIColors.Primary : UIColors.TextSub, flags | TextFormatFlags.HorizontalCenter);
         TextRenderer.DrawText(e.Graphics, item.Text, item.Font,
             new Rectangle(left, 0, Math.Max(0, width - left - right), height),

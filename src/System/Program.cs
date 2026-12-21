@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.IO.Hashing;
 using System.Text;
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 
 namespace SlimMonitor;
 
@@ -12,7 +12,7 @@ internal static class Program
     internal static string MutexName(string directory)
     {
         string path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory)).ToUpperInvariant();
-        return $@"Global\SlimMonitor_{XxHash3.HashToUInt64(Encoding.UTF8.GetBytes(path)):X16}";
+        return $@"Local\SlimMonitor_{XxHash3.HashToUInt64(Encoding.UTF8.GetBytes(path)):X16}";
     }
 
     [STAThread]

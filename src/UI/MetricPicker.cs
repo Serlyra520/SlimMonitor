@@ -1,12 +1,12 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
-using SlimMonitor.src.Core;
-using SlimMonitor.src.SystemServices;
-using SlimMonitor.src.UI.Controls;
-using static SlimMonitor.src.Core.UIUtils;
+using SlimMonitor.Core;
+using SlimMonitor.SystemServices;
+using SlimMonitor.UI.Controls;
+using static SlimMonitor.Core.UIUtils;
 
-namespace SlimMonitor.src.UI;
+namespace SlimMonitor.UI;
 
 internal sealed class MetricPicker : UserControl
 {
@@ -19,9 +19,9 @@ internal sealed class MetricPicker : UserControl
         HideSelection = false, ShowItemToolTips = true, ForeColor = UIColors.TextMain
     };
     private readonly Label _hint = new() { AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, ForeColor = UIColors.TextSub };
-    private readonly LiteButton _confirm = new(T("Add"), true);
+    private readonly SlimButton _confirm = new(T("Add"), true);
     private readonly Dictionary<string, ExtraMetric> _selected = new();
-    private readonly List<LiteButton> _tabs = new();
+    private readonly List<SlimButton> _tabs = new();
     private readonly List<ExtraMetric> _options = new();
     private readonly Panel _target = new() { Dock = DockStyle.Top, Height = S(44) };
     private string _section = "";
@@ -49,13 +49,13 @@ internal sealed class MetricPicker : UserControl
         var tabs = new FlowLayoutPanel { Dock = DockStyle.Top, Height = S(47), WrapContents = false };
         foreach (var section in new[] { "System", "Sensors", "Disks", "Process", "Network" })
         {
-            var tab = new LiteButton(T(section)) { Tag = section };
+            var tab = new SlimButton(T(section)) { Tag = section };
             tab.Click += (_, _) => LoadSection(section);
             _tabs.Add(tab);
             tabs.Controls.Add(tab);
         }
         var filter = new FlowLayoutPanel { Dock = DockStyle.Top, Height = S(46), WrapContents = false };
-        var refresh = new LiteButton(T("Refresh"));
+        var refresh = new SlimButton(T("Refresh"));
         refresh.Click += (_, _) => LoadSection(_section);
         _search.AccessibleName = T("Search");
         var debounce = new System.Windows.Forms.Timer { Interval = 160 };
@@ -91,7 +91,7 @@ internal sealed class MetricPicker : UserControl
         };
         var footer = new Panel { Dock = DockStyle.Bottom, Height = S(62) };
         var actions = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, WrapContents = false, Padding = S(new Padding(0, 12, 0, 0)) };
-        var cancel = new LiteButton(LanguageManager.T("Menu.Cancel"));
+        var cancel = new SlimButton(LanguageManager.T("Menu.Cancel"));
         cancel.Click += (_, _) => Cancel();
         _confirm.Click += (_, _) => Finished?.Invoke(_selected.Values.ToArray());
         _confirm.Width = S(112);

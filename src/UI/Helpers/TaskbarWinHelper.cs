@@ -5,10 +5,10 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
-using SlimMonitor.src.Core;
-using static SlimMonitor.src.UI.Helpers.NativeMethods;
+using SlimMonitor.Core;
+using static SlimMonitor.UI.Helpers.NativeMethods;
 
-namespace SlimMonitor.src.UI.Helpers
+namespace SlimMonitor.UI.Helpers
 {
     /// <summary>
     /// 任务栏集成策略接口
@@ -120,13 +120,12 @@ namespace SlimMonitor.src.UI.Helpers
         // =================================================================
         public void ApplyLayeredStyle(Color transparentKey, bool clickThrough)
         {
+            if (_form.IsDisposed || _form.Disposing) return;
             _form.BackColor = transparentKey;
             
-            if (_form.IsHandleCreated)
-            {
-                uint colorKey = (uint)(transparentKey.R | (transparentKey.G << 8) | (transparentKey.B << 16));
-                SetLayeredWindowAttributes(_form.Handle, colorKey, 0, LWA_COLORKEY);
-            }
+            if (!_form.IsHandleCreated) return;
+            uint colorKey = (uint)(transparentKey.R | (transparentKey.G << 8) | (transparentKey.B << 16));
+            SetLayeredWindowAttributes(_form.Handle, colorKey, 0, LWA_COLORKEY);
 
             int exStyle = GetWindowLong(_form.Handle, GWL_EXSTYLE);
             if (clickThrough) exStyle |= WS_EX_TRANSPARENT; 
@@ -147,7 +146,7 @@ namespace SlimMonitor.src.UI.Helpers
                     if (val is int i) return i == 1;
                 }
             }
-            catch { }
+            catch (Exception error) { DiagnosticsLog.Write("TaskbarWinHelper", error); }
             return false;
         }
 
@@ -277,6 +276,7 @@ namespace SlimMonitor.src.UI.Helpers
                 using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced");
                 bool centered = key?.GetValue("TaskbarAl") is not 0;
                 int width = 0;
+                // 只有首次读取、界面自动化暂不可用时才使用估计值。
                 if (key?.GetValue("TaskbarDa") is not 0 && WidgetPackage.Value) width = 150;
                 _options = (centered, width);
             }
@@ -291,7 +291,7 @@ namespace SlimMonitor.src.UI.Helpers
         {
             if (taskbar != IntPtr.Zero)
             {
-                try { return GetDpiForWindow(taskbar) is uint dpi && dpi > 0 ? (int)dpi : 96; } catch { }
+                try { return GetDpiForWindow(taskbar) is uint dpi && dpi > 0 ? (int)dpi : 96; } catch (Exception error) { DiagnosticsLog.Write("TaskbarWinHelper", error); }
             }
             return 96;
         }

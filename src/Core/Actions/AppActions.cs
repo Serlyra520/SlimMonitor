@@ -1,6 +1,6 @@
-using SlimMonitor.src.SystemServices;
+using SlimMonitor.SystemServices;
 
-namespace SlimMonitor.src.Core.Actions;
+namespace SlimMonitor.Core.Actions;
 
 public static class AppActions
 {
@@ -15,8 +15,10 @@ public static class AppActions
         mainForm.RevealForLayout();
         SetWindowAttributes(cfg, mainForm);
         UpdateLayout(cfg, ui, mainForm, ui.IsLayoutHorizontal, false);
+        var existing = Application.OpenForms.OfType<TaskbarForm>().ToArray();
         ApplyVisibility(cfg, mainForm);
-        ReloadTaskbarWindows();
+        foreach (var bar in existing)
+            if (!bar.IsDisposed) bar.ReloadLayout();
     }
 
     public static void ApplyWindowAttributes(Settings cfg, MainForm form)

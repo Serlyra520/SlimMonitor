@@ -2,9 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using LibreHardwareMonitor.Hardware;
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 
-namespace SlimMonitor.src.SystemServices
+namespace SlimMonitor.SystemServices
 {
     /// <summary>
     /// 核心服务：负责将物理硬件传感器映射为标准 Key (如 CPU.Temp)
@@ -120,11 +120,14 @@ namespace SlimMonitor.src.SystemServices
 
             string preferredGpu = cfg.PreferredGpu ?? "";
             IHardware? selectedGpu = HardwareScanner.FindGpuByConfig(computer, preferredGpu);
+            var selectedBattery = HardwareScanner.Find(computer, cfg.PreferredBattery, hw => hw.HardwareType == HardwareType.Battery)
+                ?? computer.Hardware.FirstOrDefault(hw => hw.HardwareType == HardwareType.Battery);
             bool shouldWarmGpuForMapping = cfg.IsAnyEnabled("GPU");
 
             // 局部递归函数
             void RegisterTo(IHardware hw)
             {
+                if (hw.HardwareType == HardwareType.Battery && hw != selectedBattery) return;
                 bool isGpuHardware = HardwareScanner.IsGpuHardware(hw);
 
                 // 用户选择的显卡仍存在时只映射指定显卡；配置失效或旧名称无法唯一定位时回退自动优先级。
@@ -293,8 +296,9 @@ namespace SlimMonitor.src.SystemServices
             {
                 hw.Update();
             }
-            catch
+            catch (Exception error)
             {
+                DiagnosticsLog.Write("GPU.Map", error);
                 // 显卡 Update 失败时保持旧映射逻辑，避免建图阶段影响其他硬件数据。
             }
         }

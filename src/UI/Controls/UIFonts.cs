@@ -1,8 +1,8 @@
 using System.Drawing.Text;
 using System.Runtime.InteropServices;
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 
-namespace SlimMonitor.src.UI.Controls;
+namespace SlimMonitor.UI.Controls;
 
 public static class UIFonts
 {

@@ -1,7 +1,7 @@
 using System.Net;
 using System.Net.NetworkInformation;
 
-namespace SlimMonitor.src.SystemServices;
+namespace SlimMonitor.SystemServices;
 
 internal sealed class NetworkProbe
 {

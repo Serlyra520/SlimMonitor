@@ -1,6 +1,6 @@
 using LibreHardwareMonitor.Hardware;
 
-namespace SlimMonitor.src.SystemServices;
+namespace SlimMonitor.SystemServices;
 
 public static class BatteryService
 {

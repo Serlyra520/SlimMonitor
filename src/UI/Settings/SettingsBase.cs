@@ -2,10 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
-using SlimMonitor.src.Core;
-using SlimMonitor.src.UI.Controls;
+using SlimMonitor.Core;
+using SlimMonitor.UI.Controls;
 
-namespace SlimMonitor.src.UI.SettingsPage
+namespace SlimMonitor.UI.SettingsPage
 {
     public interface ISettingsPage
     {
@@ -22,11 +22,9 @@ namespace SlimMonitor.src.UI.SettingsPage
         // ★★★ Refresh Mechanism for Deferred Load ★★★
         protected List<Action> _refreshActions = new List<Action>();
 
-        public static readonly Color GlobalBackColor = Color.FromArgb(249, 249, 249); 
 
         public SettingsPageBase() 
         {
-            this.BackColor = GlobalBackColor; 
             this.Dock = DockStyle.Fill;
             this.DoubleBuffered = true;
         }
@@ -48,7 +46,7 @@ namespace SlimMonitor.src.UI.SettingsPage
             foreach (var refresh in _refreshActions) refresh();
         }
 
-        protected void AddDoubleClick(LiteSettingsGroup group, bool taskbar)
+        protected void AddDoubleClick(SlimSettingsGroup group, bool taskbar)
         {
             string[] actions =
             [
@@ -100,9 +98,9 @@ namespace SlimMonitor.src.UI.SettingsPage
             finally { _container.ResumeLayout(true); }
         }
 
-        protected void AddCollapsedGroup(string titleKey, Action<LiteSettingsGroup> populate, Action? refresh = null)
+        protected void AddCollapsedGroup(string titleKey, Action<SlimSettingsGroup> populate, Action? refresh = null)
         {
-            var group = new LiteSettingsGroup(LanguageManager.T(titleKey));
+            var group = new SlimSettingsGroup(LanguageManager.T(titleKey));
             bool built = false;
             group.CollapseInitially(() =>
             {
@@ -118,7 +116,7 @@ namespace SlimMonitor.src.UI.SettingsPage
             AddGroupToPage(group);
         }
 
-        protected Panel AddGroupToPage(LiteSettingsGroup group)
+        protected Panel AddGroupToPage(SlimSettingsGroup group)
         {
             var host = new Panel
             {

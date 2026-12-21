@@ -2,13 +2,13 @@ using System;
 using System.Drawing;
 using System.Windows.Forms;
 using System.Linq;
-using SlimMonitor.src.Core;
-using SlimMonitor.src.UI.Controls;
-using SlimMonitor.src.UI.Helpers;
+using SlimMonitor.Core;
+using SlimMonitor.UI.Controls;
+using SlimMonitor.UI.Helpers;
 using System.Diagnostics;
-using SlimMonitor.src.SystemServices;
+using SlimMonitor.SystemServices;
 
-namespace SlimMonitor.src.UI.SettingsPage
+namespace SlimMonitor.UI.SettingsPage
 {
     internal static class PanelOptions
     {
@@ -21,13 +21,13 @@ namespace SlimMonitor.src.UI.SettingsPage
     {
         protected override void BuildGroups()
         {
-            var appearance = new LiteSettingsGroup(LanguageManager.T("Menu.Appearance"));
+            var appearance = new SlimSettingsGroup(LanguageManager.T("Menu.Appearance"));
             var mode = appearance.AddComboIndex(this, "Menu.DisplayMode",
                 [LanguageManager.T("Menu.Automatic"), LanguageManager.T("Menu.Canvas")],
                 () => Config.UseCanvas ? 1 : 0, index => Config.UseCanvas = index == 1);
             var themes = appearance.AddCombo(this, "Menu.Theme", ThemeManager.GetAvailableThemes(),
                 () => Config.Skin, v => { if (!Config.SmartStyle) Config.Skin = v; });
-            var edit = new LiteButton(LanguageManager.T("Menu.ThemeEditor"));
+            var edit = new SlimButton(LanguageManager.T("Menu.ThemeEditor"));
             edit.Click += (_, _) =>
             {
                 using var editor = new ThemeEditor.ThemeEditorForm(Config, name => Config.Skin = name);
@@ -43,7 +43,7 @@ namespace SlimMonitor.src.UI.SettingsPage
                 () => Math.Round(Config.Opacity * 100) + "%", s => Config.Opacity = MetricUtils.ParseInt(s) / 100d);
             var scale = appearance.AddCombo(this, "Menu.Scale", PanelOptions.Scales.Select(n => n + "%"),
                 () => Math.Round(Config.UIScale * 100) + "%", s => Config.UIScale = MetricUtils.ParseInt(s) / 100d);
-            var smart = new LiteCheck(Config.SmartStyle);
+            var smart = new SlimCheck(Config.SmartStyle);
             var caption = smart.WithCaption(LanguageManager.T("Editor.SmartStyle"));
             caption.Size = caption.PreferredSize;
             appearance.AddHeaderAction(caption);
@@ -64,7 +64,7 @@ namespace SlimMonitor.src.UI.SettingsPage
                     autoItemAdded = false;
                 }
                 themes.SelectedItem = smart.Checked ? automatic : Config.Skin;
-                void SetPercentage(LiteComboBox combo, double value)
+                void SetPercentage(SlimComboBox combo, double value)
                 {
                     string manual = Math.Round(value * 100) + "%";
                     if (!combo.Items.Contains(manual)) combo.Items.Add(manual);
@@ -80,12 +80,12 @@ namespace SlimMonitor.src.UI.SettingsPage
             UpdateStyle();
             AddGroupToPage(appearance);
 
-            var layout = new LiteSettingsGroup(LanguageManager.T("Menu.Automatic"));
+            var layout = new SlimSettingsGroup(LanguageManager.T("Menu.Automatic"));
             var direction = layout.AddComboIndex(this, "Editor.Direction",
                 [LanguageManager.T("Menu.Vertical"), LanguageManager.T("Menu.Horizontal")],
                 () => Config.AutoHorizontal ? 1 : 0, index => Config.AutoHorizontal = index == 1);
-            var columns = new LiteComboBox();
-            var columnRow = new LiteSettingsItem(LanguageManager.T("Editor.Columns"), columns);
+            var columns = new SlimComboBox();
+            var columnRow = new SlimSettingsItem(LanguageManager.T("Editor.Columns"), columns);
             layout.AddItem(columnRow);
             columns.Inner.SelectionChangeCommitted += (_, _) =>
             {
@@ -115,28 +115,33 @@ namespace SlimMonitor.src.UI.SettingsPage
                 () => Config.HorizontalSingleLine ? 0 : 1, index => Config.HorizontalSingleLine = index == 0);
             var gap = layout.AddInt(this, "Menu.TaskbarItemSpacing", "px", () => Config.HorizontalItemSpacing, v => Config.HorizontalItemSpacing = v);
             var inner = layout.AddInt(this, "Menu.TaskbarInnerSpacing", "px", () => Config.HorizontalInnerSpacing, v => Config.HorizontalInnerSpacing = v);
+            var horizontalHeights = new[] { 0, 2, 4, 6, 8, Config.HorizontalBarHeight }.Distinct().Order().ToArray();
+            var stripBars = layout.AddComboIndex(this, "Menu.BarHeight",
+                horizontalHeights.Select(h => h == 0 ? LanguageManager.T("Menu.Off") : $"{h} px"),
+                () => Array.IndexOf(horizontalHeights, Config.HorizontalBarHeight),
+                index => Config.HorizontalBarHeight = horizontalHeights[index]);
             var layoutHost = AddGroupToPage(layout);
             void UpdateMode()
             {
                 bool horizontal = direction.SelectedIndex == 1;
                 layoutHost.Visible = mode.SelectedIndex == 0;
                 width.Parent!.Visible = bars.Parent!.Visible = !horizontal;
-                rows.Parent!.Visible = gap.Parent!.Visible = inner.Parent!.Visible = horizontal;
+                rows.Parent!.Visible = gap.Parent!.Visible = inner.Parent!.Visible = stripBars.Parent!.Visible = horizontal;
             }
             direction.Inner.SelectedIndexChanged += (_, _) => { UpdateColumns(); UpdateMode(); };
             UpdateColumns();
             mode.Inner.SelectedIndexChanged += (_, _) => UpdateMode();
             UpdateMode();
 
-            var window = new LiteSettingsGroup(LanguageManager.T("Editor.WindowBehavior"));
+            var window = new SlimSettingsGroup(LanguageManager.T("Editor.WindowBehavior"));
             var top = window.AddToggle(this, "Menu.TopMost", () => Config.TopMost, v => Config.TopMost = v);
             window.AddToggle(this, "Editor.EdgeSnap", () => Config.SnapToEdges, v => Config.SnapToEdges = v);
             window.AddToggle(this, "Menu.AutoHide", () => Config.AutoHide, v => Config.AutoHide = v);
             window.AddToggle(this, "Menu.ClickThrough", () => Config.ClickThrough, v => Config.ClickThrough = v);
             window.AddToggle(this, "Menu.HideMainForm", () => Config.HideMainForm, v => Config.HideMainForm = v);
             window.AddToggle(this, "Menu.ClampToScreen", () => Config.ClampToScreen, v => Config.ClampToScreen = v);
-            var modifier = new LiteComboBox { Width = UIUtils.S(164) };
-            var button = new LiteComboBox { Width = UIUtils.S(100) };
+            var modifier = new SlimComboBox { Width = UIUtils.S(164) };
+            var button = new SlimComboBox { Width = UIUtils.S(100) };
             modifier.Inner.AccessibleName = LanguageManager.T("Editor.Modifier");
             button.Inner.AccessibleName = LanguageManager.T("Editor.Shortcut");
             modifier.Items.AddRange([LanguageManager.T("Menu.Off"), "Ctrl", "Alt", "Shift", "Ctrl + Shift",
@@ -160,7 +165,7 @@ namespace SlimMonitor.src.UI.SettingsPage
             window.AddAction(LanguageManager.T("Editor.Shortcut"), shortcut).Label.Font = UIFonts.Bold(9);
             AddGroupToPage(window);
 
-            var advanced = new LiteSettingsGroup(LanguageManager.T("Editor.Advanced"));
+            var advanced = new SlimSettingsGroup(LanguageManager.T("Editor.Advanced"));
 
             AddDoubleClick(advanced, false);
             var recovery = new[] { 0, 1, 2, 5, 10, Config.OverlayRecoverySeconds }.Distinct().Order().ToArray();

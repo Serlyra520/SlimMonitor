@@ -2,7 +2,7 @@ using System.Diagnostics;
 using Microsoft.Diagnostics.Tracing.Parsers;
 using Microsoft.Diagnostics.Tracing.Session;
 
-namespace SlimMonitor.src.SystemServices;
+namespace SlimMonitor.SystemServices;
 
 internal sealed class ProcessReadings : IDisposable
 {
@@ -32,7 +32,11 @@ internal sealed class ProcessReadings : IDisposable
         {
             _retryTraffic = now + 30000;
             try { _traffic = new ProcessTraffic(); }
-            catch (Exception e) { Debug.WriteLine($"ETW: {e.Message}"); }
+            catch (Exception e)
+            {
+                if (TraceSessions.PermissionDenied(e)) _retryTraffic = long.MaxValue;
+                SlimMonitor.Core.DiagnosticsLog.Write("ETW.Network", e);
+            }
         }
 
         var observed = new HashSet<int>();
@@ -127,7 +131,7 @@ internal sealed class ProcessReadings : IDisposable
 // 只汇总选中进程的 TCP/UDP 字节计数，不保存地址、报文或跟踪文件。
 internal sealed class ProcessTraffic : IDisposable
 {
-    private readonly TraceEventSession _session = new($"SlimMonitor-Net-{Guid.NewGuid():N}");
+    private readonly TraceEventSession _session = TraceSessions.Open("Net");
     internal TrafficBuckets Buckets { get; } = new();
     private readonly Task _worker;
     public bool Ended => _worker.IsCompleted;

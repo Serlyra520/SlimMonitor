@@ -1,8 +1,8 @@
 using System.Runtime.InteropServices;
 using System.Xml.Linq;
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 
-namespace SlimMonitor.src.SystemServices
+namespace SlimMonitor.SystemServices
 {
     public static class AutoStart
     {
@@ -42,8 +42,14 @@ namespace SlimMonitor.src.SystemServices
             });
         }
 
-        private static void Remove(string name) =>
-            WithRoot<bool>(folder => { folder.DeleteTask(name, 0); return true; });
+        private static void Remove(string name)
+        {
+            try { WithRoot<bool>(folder => { folder.DeleteTask(name, 0); return true; }); }
+            catch (Exception ex) when (ex.HResult == unchecked((int)0x80070002))
+            {
+                // 用户已从任务计划程序删除了任务，目标状态已经满足。
+            }
+        }
 
         internal static bool RestoreInstalled(string exePath)
         {
@@ -87,9 +93,7 @@ namespace SlimMonitor.src.SystemServices
 
             // 使用 XDocument 构建 XML
             // 自动处理特殊字符转义（如路径中的 & ' 等）
-            // 自动处理编码声明 (UTF-16)
             var doc = new XDocument(
-                new XDeclaration("1.0", "UTF-16", null),
                 new XElement(ns + "Task",
                     new XAttribute("version", "1.2"),
                     new XElement(ns + "RegistrationInfo",

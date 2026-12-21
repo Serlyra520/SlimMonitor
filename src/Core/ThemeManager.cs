@@ -6,7 +6,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace SlimMonitor.src.Core
+namespace SlimMonitor.Core
 {
     /// <summary>
     /// 布局配置：仅保留当前代码实际用到的字段
@@ -26,8 +26,8 @@ namespace SlimMonitor.src.Core
         public LayoutConfig Copy() => (LayoutConfig)MemberwiseClone();
         public bool ShowTitle { get; set; } = true;
         public bool ShowGroups { get; set; } = true;
-        public int Width { get; set; } = 240;//不会被实际使用，运行时由 Settings.PanelWidth 覆盖
-        public float LayoutScale { get; set; } = 1.0f;//不会被实际使用，运行时由 Settings.PanelWidth 覆盖
+        [JsonIgnore] public int Width { get; set; } = 240;//不会被实际使用，运行时由 Settings.PanelWidth 覆盖
+        [JsonIgnore] public float LayoutScale { get; set; } = 1.0f;//不会被实际使用，运行时由 Settings.PanelWidth 覆盖
         public int RowHeight { get; set; } = 40;
         public int Padding { get; set; } = 12;
 
@@ -87,31 +87,6 @@ namespace SlimMonitor.src.Core
     /// <summary>
     /// 阈值定义（warn/crit），渲染中用于切换颜色。
     /// </summary>
-    public class ThresholdSet
-    {
-        public double Warn { get; set; } = 70;
-        public double Crit { get; set; } = 90;
-    }
-
-    /// <summary>
-    /// 各类指标的阈值配置（按当前 UIRenderer 的使用保留）。
-    /// </summary>
-    public class ThresholdConfig
-    {
-        public ThresholdSet Load { get; set; } = new() { Warn = 65, Crit = 85 };
-        public ThresholdSet Temp { get; set; } = new() { Warn = 50, Crit = 70 };
-        public ThresholdSet Vram { get; set; } = new() { Warn = 65, Crit = 85 };
-        public ThresholdSet Mem { get; set; } = new() { Warn = 65, Crit = 85 };
-        public ThresholdSet NetKBps { get; set; } = new() { Warn = 2048 * 1024, Crit = 8192 * 1024 };
-    }
-
-    /// <summary>
-    /// 颜色配置：只保留实际使用的颜色键
-    /// - Background / GroupBackground
-    /// - TextTitle / TextGroup / TextPrimary
-    /// - ValueSafe / ValueWarn / ValueCrit
-    /// - BarBackground / BarLow / BarMid / BarHigh
-    /// </summary>
     public class ColorConfig
     {
         public string Background { get; set; } = "#202225";
@@ -143,7 +118,7 @@ namespace SlimMonitor.src.Core
 
         public LayoutConfig Layout { get; set; } = new();
         public FontConfig Font { get; set; } = new();
-        public ThresholdConfig Thresholds { get; set; } = new();
+
         public ColorConfig Color { get; set; } = new();
 
         internal Theme WithColors(string name, ColorConfig colors)
@@ -318,6 +293,7 @@ namespace SlimMonitor.src.Core
             try { theme = Read(automatic ? DefaultName : ResolveName(name), automatic); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
             {
+                DiagnosticsLog.Write("Theme.Load", ex);
                 theme = ReadPreset(DefaultName);
             }
             theme.BuildFonts();

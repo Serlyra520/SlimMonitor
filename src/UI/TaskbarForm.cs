@@ -1,10 +1,10 @@
-using SlimMonitor.src.Core;
-using SlimMonitor.src.UI.Helpers;
+using SlimMonitor.Core;
+using SlimMonitor.UI.Helpers;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
-using static SlimMonitor.src.UI.Helpers.NativeMethods;
+using static SlimMonitor.UI.Helpers.NativeMethods;
 
 namespace SlimMonitor
 {
@@ -25,6 +25,7 @@ namespace SlimMonitor
         private long _nextThemeCheck;
         private long _lastFindHandleTime = -2000;
         private Size _layoutSize;
+        private int _layoutDpi;
         private readonly TaskbarTooltipHelper _tooltipHelper;
         
         // 公开属性
@@ -61,6 +62,7 @@ namespace SlimMonitor
             _bizHelper.FindHandles();
             
             _bizHelper.AttachToTaskbar();
+            HandleCreated += (_, _) => _winHelper.ApplyLayeredStyle(_bizHelper.TransparentKey, _cfg.TaskbarClickThrough);
             _winHelper.ApplyLayeredStyle(_bizHelper.TransparentKey, _cfg.TaskbarClickThrough);
 
             _ui.TaskbarUpdated += UpdateReadings;
@@ -80,6 +82,7 @@ namespace SlimMonitor
             _cols = _ui.GetTaskbarColumns();
             _layout = new HorizontalLayout(ThemeManager.Current, 300, LayoutMode.Taskbar, _cfg, this);
             _layoutSize = Size.Empty;
+            _layoutDpi = 0;
             _nextThemeCheck = 0;
             if (!Visible) _bizHelper.CheckTheme(true);
 
@@ -171,7 +174,7 @@ namespace SlimMonitor
             if (!_bizHelper.IsTaskbarValid()) return;
             _bizHelper.UpdateTaskbarRect();
             if (_cols == null || _cols.Count == 0) return;
-            bool resized = _layoutSize != _bizHelper.Rect.Size;
+            bool resized = _layoutSize != _bizHelper.Rect.Size || _layoutDpi != _bizHelper.TaskbarDpi;
             if (resized) BuildLayout();
             _bizHelper.UpdatePlacement(Width);
             if (Visible && !IsMenuOpen && (resized || Environment.TickCount64 >= _nextThemeCheck))
@@ -194,9 +197,15 @@ namespace SlimMonitor
         {
             if (_cols == null || _cols.Count == 0) return;
             _layoutSize = _bizHelper.Rect.Size;
+            int dpi = _bizHelper.TaskbarDpi;
+            if (dpi != _layoutDpi)
+            {
+                _layoutDpi = dpi;
+                _layout = new HorizontalLayout(ThemeManager.Current, 300, LayoutMode.Taskbar, _cfg, this, dpi);
+            }
             bool vertical = _bizHelper.IsVertical();
             float factor = _cfg.SmartStyle
-                ? AdaptiveAppearance.TextFactor(Screen.FromRectangle(_bizHelper.Rect).WorkingArea, DeviceDpi / 96f) : 1;
+                ? AdaptiveAppearance.TextFactor(Screen.FromRectangle(_bizHelper.Rect).WorkingArea, dpi / 96f) : 1;
             int rowHeight = vertical ? int.MaxValue : _cfg.TaskbarSingleLine
                 ? _bizHelper.Height : _bizHelper.Height / 2 - Math.Max(0, _cfg.GetStyle().VOff);
             var font = _renderer.ReloadStyle(_cfg, factor, rowHeight);

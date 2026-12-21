@@ -1,16 +1,16 @@
 using System;
 using System.Drawing;
 using System.Windows.Forms;
-using SlimMonitor.src.Core;
-using SlimMonitor.src.UI.Controls;
+using SlimMonitor.Core;
+using SlimMonitor.UI.Controls;
 
-namespace SlimMonitor.src.UI.SettingsPage
+namespace SlimMonitor.UI.SettingsPage
 {
     public class ThresholdPage : GroupedSettingsPage
     {
         protected override void BuildGroups()
         {
-            var grpAlert = new LiteSettingsGroup(LanguageManager.T("Editor.TemperatureAlerts"));
+            var grpAlert = new SlimSettingsGroup(LanguageManager.T("Editor.TemperatureAlerts"));
             
             var alert = grpAlert.AddToggle(this, "Menu.AlertTemp",
                 () => Config.AlertTempEnabled, 
@@ -26,7 +26,7 @@ namespace SlimMonitor.src.UI.SettingsPage
             AddGroupToPage(grpAlert);
 
             // === 2. Hardware ===
-            var grpHardware = new LiteSettingsGroup(LanguageManager.T("Menu.GeneralHardware"));
+            var grpHardware = new SlimSettingsGroup(LanguageManager.T("Menu.GeneralHardware"));
 
             
             grpHardware.AddThreshold(this, LanguageManager.T("Menu.HardwareLoad"), "%", Config.Thresholds.Load);
@@ -36,7 +36,7 @@ namespace SlimMonitor.src.UI.SettingsPage
             AddGroupToPage(grpHardware);
 
             // === 3. Network & Disk ===
-            var grpNet = new LiteSettingsGroup(LanguageManager.T("Menu.NetworkDiskSpeed"));
+            var grpNet = new SlimSettingsGroup(LanguageManager.T("Menu.NetworkDiskSpeed"));
             
             grpNet.AddThreshold(this, LanguageManager.T("Menu.DiskIOSpeed"), "MB/s", Config.Thresholds.DiskIOMB);
             grpNet.AddThreshold(this, LanguageManager.T("Menu.UploadSpeed"), "MB/s", Config.Thresholds.NetUpMB);
@@ -45,7 +45,7 @@ namespace SlimMonitor.src.UI.SettingsPage
             AddGroupToPage(grpNet);
 
             // === 4. Data Usage ===
-            var grpData = new LiteSettingsGroup(LanguageManager.T("Menu.DailyTraffic"));
+            var grpData = new SlimSettingsGroup(LanguageManager.T("Menu.DailyTraffic"));
 
             grpData.AddThreshold(this, LanguageManager.T("Items.DATA.DayUp"), "MB", Config.Thresholds.DataUpMB);
             grpData.AddThreshold(this, LanguageManager.T("Items.DATA.DayDown"), "MB", Config.Thresholds.DataDownMB);

@@ -31,8 +31,8 @@ For portable use, extract the entire archive and run `SlimMonitor.exe`. To migra
 
 Right-click the desktop overlay, tray icon or taskbar monitor to open **Settings**.
 
-- **Auto layout** groups readings vertically or arranges them in a horizontal strip with one or two rows. Use **Free layout** to position and resize individual readings.
-- **Taskbar** has its own labels, units and order. Enter a single space to hide a label or unit. Clear the field to restore its default.
+- **Auto layout** groups readings vertically or arranges them in a horizontal strip with one or two rows and optional progress bars. Use **Free layout** to position and resize individual readings.
+- **Taskbar** has its own labels, units and order. Use the eye buttons in **Monitor Items** to hide labels or units without losing custom text. In **Auto layout**, hide group titles for a more compact panel.
 - **Smart style** adapts the overlay to the background. Turn it off to select a theme, adjust opacity or edit the theme. The overlay shortcut can be changed or disabled in **Main Panel**.
 
 ![Overlay settings](resources/screenshots/settings-en.png)
@@ -49,7 +49,7 @@ Choose **Monitor log → Start recording** from the context menu. Select another
 
 Recording is off by default. Closing the log window keeps recording active. Samples stay in memory until exit. **Export to CSV or LOG before quitting.** Change the interval, buffer size and retention period under **System → Monitor log**. At either limit the oldest samples are removed.
 
-[v0.2 verification report (Chinese)](https://github.com/Serlyra520/SlimMonitor/blob/v0.2/docs/reports/2026-12-21-v0.2.md)
+[v0.2 hotfix verification report (Chinese)](https://github.com/Serlyra520/SlimMonitor/blob/master/docs/reports/2026-12-21-v0.2-hotfix.md)
 
 ## Updates
 

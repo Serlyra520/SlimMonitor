@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Diagnostics.Tracing;
 using Microsoft.Diagnostics.Tracing.Session;
 
-namespace SlimMonitor.src.SystemServices;
+namespace SlimMonitor.SystemServices;
 
 // 直接统计图形提交事件。按进程和交换链分开计数，避免把多个窗口的帧数相加。
 public sealed class FpsCounter : IDisposable
@@ -17,7 +17,7 @@ public sealed class FpsCounter : IDisposable
     private TraceEventSession? _session;
     private Task? _worker;
     private StreamStats? _current;
-    private bool _statistics, _disposed;
+    private bool _statistics, _disposed, _reportedFormat;
     private long _retryAt;
 
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
@@ -53,9 +53,9 @@ public sealed class FpsCounter : IDisposable
                 }
                 catch (Exception ex)
                 {
-                    Debug.WriteLine(ex.Message);
+                    SlimMonitor.Core.DiagnosticsLog.Write("ETW.FPS", ex);
                     Stop();
-                    _retryAt = Environment.TickCount64 + 30000;
+                    _retryAt = TraceSessions.PermissionDenied(ex) ? long.MaxValue : Environment.TickCount64 + 30000;
                     return;
                 }
             }
@@ -89,7 +89,7 @@ public sealed class FpsCounter : IDisposable
 
     private void Start()
     {
-        var session = _session = new TraceEventSession($"SlimMonitor-FPS-{Environment.ProcessId}-{Guid.NewGuid():N}");
+        var session = _session = TraceSessions.Open("FPS");
         session.BufferSizeMB = 4;
         var source = session.Source;
         var buffer = new byte[28];
@@ -109,7 +109,7 @@ public sealed class FpsCounter : IDisposable
 
     private void Receive(TraceEventSession session, byte[] buffer, TraceEvent e)
     {
-        if (e.PointerSize is not (4 or 8) || e.Version > 1) return;
+
         if (e.ProcessID <= 0 || e.ProcessID == Environment.ProcessId) return;
         int id = (int)e.ID;
         bool kernel = id == 184 && e.ProviderGuid == DxgKrnl;
@@ -117,7 +117,11 @@ public sealed class FpsCounter : IDisposable
 
         // DXGI/D3D9 的首列是交换链指针。内核记录以 hContext、hWindow 开头。
         int size = (kernel ? 20 : 4) + e.PointerSize;
-        if (e.EventDataLength < size) return;
+        if (e.PointerSize is not (4 or 8) || e.Version > 1 || e.EventDataLength < size)
+        {
+            if (!_reportedFormat) { _reportedFormat = true; TraceSessions.ReportFormat(); }
+            return;
+        }
         e.EventData(buffer, 0, 0, size);
         int flags = BitConverter.ToInt32(buffer, size - 4);
         if (kernel ? flags < 0 : id == 42 && (flags & 1) != 0) return; // 失败或 DXGI_PRESENT_TEST

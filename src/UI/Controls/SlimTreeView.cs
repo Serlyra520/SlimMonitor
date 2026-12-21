@@ -3,22 +3,23 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 using LibreHardwareMonitor.Hardware;
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 
-namespace SlimMonitor.src.UI.Controls
+namespace SlimMonitor.UI.Controls
 {
-    public class LiteTreeView : TreeView
+    public class SlimTreeView : TreeView
     {
         private static readonly Brush _selectBgBrush = new SolidBrush(UIColors.NavSelected);
         private static readonly Brush _hoverBrush = new SolidBrush(UIColors.MainBg);
         private static readonly Pen _linePen = new Pen(Color.FromArgb(240, 240, 240)); 
-        private static readonly Brush _chevronBrush = new SolidBrush(Color.Gray); 
 
         private Font _baseFont;
         private Font _boldFont;
 
         // ★★★ 新增：用于手动追踪悬停节点，解决“触角效果没生效”的问题 ★★★
         private TreeNode? _hoverNode;
+        private readonly Dictionary<ISensor, (float? Maximum, float? Current, SensorType Type)> _last = new();
+        internal void ResetReadings() => _last.Clear();
 
         // 布局参数
         public int ColValueWidth { get; set; } = 70;  
@@ -26,7 +27,7 @@ namespace SlimMonitor.src.UI.Controls
         public int RightMargin { get; set; } = 6;    
         public int IconWidth { get; set; } = 20;      
 
-        public LiteTreeView()
+        public SlimTreeView()
         {
             // ★★★ 修复1：移除 AllPaintingInWmPaint，防止黑屏 ★★★
             // 只保留基本的双缓冲设置
@@ -156,12 +157,13 @@ namespace SlimMonitor.src.UI.Controls
             // 5. 绘制右侧数值 (仅传感器)
             if (e.Node.Tag is ISensor sensor)
             {
-                var monitor = SlimMonitor.src.SystemServices.HardwareMonitor.Instance;
-                if (monitor == null || !Monitor.TryEnter(monitor.SyncLock)) return;
-                float? maximum, current;
-                SensorType type;
-                try { maximum = sensor.Max; current = sensor.Value; type = sensor.SensorType; }
-                finally { Monitor.Exit(monitor.SyncLock); }
+                var monitor = SlimMonitor.SystemServices.HardwareMonitor.Instance;
+                if (monitor != null && Monitor.TryEnter(monitor.SyncLock))
+                {
+                    try { _last[sensor] = (sensor.Max, sensor.Value, sensor.SensorType); }
+                    finally { Monitor.Exit(monitor.SyncLock); }
+                }
+                var (maximum, current, type) = _last.GetValueOrDefault(sensor);
                 string maxStr = FormatValue(maximum, type);
                 TextRenderer.DrawText(g, maxStr, _baseFont, maxRect, Color.DimGray, 
                     TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.SingleLine);
@@ -219,7 +221,7 @@ namespace SlimMonitor.src.UI.Controls
             int cy = rect.Y + rect.Height / 2;
             int size = UIUtils.S(4);
 
-            using (Pen p = new Pen(_chevronBrush, 1.5f))
+            var p = UIUtils.GetPen(Color.Gray, 1.5f);
             {
                 if (expanded) // V
                 {
@@ -255,29 +257,9 @@ namespace SlimMonitor.src.UI.Controls
             if (type == SensorType.Data) return MetricUtils.FormatDataSize((double)v * 1073741824.0);
             if (type == SensorType.SmallData) return MetricUtils.FormatDataSize((double)v * 1048576.0);
 
-            if (type == SensorType.Throughput) 
-            {
-                string dummyKey = "NET.Throughput"; 
-                return MetricUtils.GetValueStr(dummyKey, v) + MetricUtils.GetUnitStr(dummyKey, v, MetricUtils.UnitContext.Panel);
-            }
-
-            // 2. 映射到 MetricUtils 的 Key
-            string key = type switch
-            {
-                SensorType.Voltage => "VOLTAGE",
-                SensorType.Clock => "CLOCK",
-                SensorType.Temperature => "TEMP",
-                SensorType.Load => "LOAD",
-                SensorType.Level => "LOAD",
-                SensorType.Fan => "FAN",
-                SensorType.Power => "POWER",
-                _ => ""
-            };
-
-            if (string.IsNullOrEmpty(key)) return $"{v:F1}" + ExtraMetric.UnitOf(type.ToString());
-
-            // 3. 使用统一的格式化逻辑
-            return MetricUtils.GetValueStr(key, v) + MetricUtils.GetUnitStr(key, v, MetricUtils.UnitContext.Panel);
+            if (type == SensorType.Throughput) return MetricUtils.FormatDataSize(v, "/s");
+            if (type == SensorType.Clock) return $"{v / 1000f:0.0} GHz";
+            return v.ToString(type == SensorType.Fan ? "0" : "0.##") + ExtraMetric.UnitOf(type.ToString());
         }
 
         protected override void OnMouseUp(MouseEventArgs e)

@@ -1,15 +1,16 @@
 using System.Globalization;
-using SlimMonitor.src.Core;
-using SlimMonitor.src.SystemServices;
-using SlimMonitor.src.UI.Controls;
-using SlimMonitor.src.UI.Helpers;
+using SlimMonitor.Core;
+using SlimMonitor.SystemServices;
+using SlimMonitor.UI.Controls;
+using SlimMonitor.UI.Helpers;
 
-namespace SlimMonitor.src.UI.SettingsPage
+namespace SlimMonitor.UI.SettingsPage
 {
-    public class SystemHardwarPage : GroupedSettingsPage
+    public class SystemHardwarePage : GroupedSettingsPage
     {
-        private LiteComboBox _cbDisk = null!, _cbNet = null!, _cbGpu = null!, _cbMobo = null!;
-        private LiteComboBox _cbFanCpu = null!, _cbFanPump = null!, _cbFanCase = null!;
+        private SlimComboBox _cbDisk = null!, _cbNet = null!, _cbGpu = null!, _cbMobo = null!;
+        private SlimComboBox _cbFanCpu = null!, _cbFanPump = null!, _cbFanCase = null!;
+        private SlimComboBox _cbBattery = null!;
         private bool _scanning;
 
         protected override void BuildGroups()
@@ -36,6 +37,7 @@ namespace SlimMonitor.src.UI.SettingsPage
                         var pc = monitor.ComputerInstance;
                         return (Disks: HardwareScanner.Devices(pc, h => h.HardwareType == LibreHardwareMonitor.Hardware.HardwareType.Storage),
                             Nets: HardwareScanner.Devices(pc, h => h.HardwareType == LibreHardwareMonitor.Hardware.HardwareType.Network),
+                            Batteries: HardwareScanner.Devices(pc, h => h.HardwareType == LibreHardwareMonitor.Hardware.HardwareType.Battery),
                             Gpus: HardwareScanner.Devices(pc, HardwareScanner.IsGpuHardware),
                             Fans: HardwareScanner.BoardOptions(pc, LibreHardwareMonitor.Hardware.SensorType.Fan),
                             Board: HardwareScanner.BoardOptions(pc, LibreHardwareMonitor.Hardware.SensorType.Temperature));
@@ -43,7 +45,7 @@ namespace SlimMonitor.src.UI.SettingsPage
                 });
                 this.PostToUi(() =>
                 {
-                    void Fill(LiteComboBox box, List<HardwareScanner.Option> options, string current)
+                    void Fill(SlimComboBox box, List<HardwareScanner.Option> options, string current)
                     {
                         box.Inner.BeginUpdate();
                         box.Items.Clear();
@@ -61,22 +63,23 @@ namespace SlimMonitor.src.UI.SettingsPage
                     Fill(_cbFanPump, data.Fans, Config.PreferredCpuPump);
                     Fill(_cbFanCase, data.Fans, Config.PreferredCaseFan);
                     Fill(_cbGpu, data.Gpus, Config.PreferredGpu);
+                    Fill(_cbBattery, data.Batteries, Config.PreferredBattery);
                 });
             }
-            catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.Message); }
+            catch (Exception ex) { DiagnosticsLog.Write("Hardware.Sources", ex); }
             finally { this.PostToUi(() => _scanning = false); }
         }
 
         private void CreateTools()
         {
-            var group = new LiteSettingsGroup(LanguageManager.T("Editor.Tools"));
+            var group = new SlimSettingsGroup(LanguageManager.T("Editor.Tools"));
             var actions = new FlowLayoutPanel
             {
                 Padding = UIUtils.S(new Padding(0, 0, 0, 5))
             };
             void Add(string key, Action click)
             {
-                var button = new LiteButton(LanguageManager.T("Menu." + key));
+                var button = new SlimButton(LanguageManager.T("Menu." + key));
                 button.Click += (_, _) => click();
                 actions.Controls.Add(button);
             }
@@ -93,8 +96,9 @@ namespace SlimMonitor.src.UI.SettingsPage
 
         private void CreateLogCard()
         {
-            var group = new LiteSettingsGroup(LanguageManager.T("Editor.LogTitle"));
-            var enabled = new LiteCheck(Config.LogEnabled) { AccessibleName = LanguageManager.T("Editor.LogTitle") };
+            var group = new SlimSettingsGroup(LanguageManager.T("Editor.LogTitle"));
+            var enabled = new SlimCheck(Config.LogEnabled) { AccessibleName = LanguageManager.T("Editor.LogTitle") };
+            RegisterRefresh(() => enabled.Checked = Config.LogEnabled);
             group.AddHeaderAction(enabled);
             group.ShowFields(enabled.Checked);
             enabled.CheckedChanged += (_, _) =>
@@ -109,7 +113,7 @@ namespace SlimMonitor.src.UI.SettingsPage
                 input.ValueChanged += (_, _) => update((int)input.Value);
                 string label = $"{LanguageManager.T(title)} ({suffix})";
                 input.AccessibleName = label;
-                group.AddItem(new LiteSettingsItem(label, new EditorField(input, 96)));
+                group.AddItem(new SlimSettingsItem(label, new EditorField(input, 96)));
             }
             Limit("Editor.LogInterval", "s", Config.LogIntervalSeconds, 3600, value => Config.LogIntervalSeconds = value);
             Limit("Editor.LogSize", "MB", Config.LogSizeMB, 4096, value => Config.LogSizeMB = value);
@@ -120,7 +124,7 @@ namespace SlimMonitor.src.UI.SettingsPage
 
         private void CreateSamplingCard()
         {
-            var group = new LiteSettingsGroup(LanguageManager.T("Editor.Sampling"));
+            var group = new SlimSettingsGroup(LanguageManager.T("Editor.Sampling"));
 
 
             group.AddToggle(this, "Menu.UseWinPerCounters", () => Config.UseWinPerCounters, v => Config.UseWinPerCounters = v);
@@ -129,6 +133,11 @@ namespace SlimMonitor.src.UI.SettingsPage
                 () => Config.IgnoreSmbTraffic,
                 v => Config.IgnoreSmbTraffic = v
             );
+
+            var days = new[] { 0, 30, 90, 365, 1095, Config.TrafficRetentionDays }.Distinct().Order().ToArray();
+            group.AddComboIndex(this, "Traffic.Keep", days.Select(n => n == 0 ? LanguageManager.T("Traffic.Forever") :
+                string.Format(LanguageManager.T("Traffic.Days"), n)),
+                () => Array.IndexOf(days, Config.TrafficRetentionDays), i => Config.TrafficRetentionDays = days[i]);
 
             string[] memOptions = { LanguageManager.T("Menu.Percent"), LanguageManager.T("Menu.UsedSize") };
             group.AddComboIndex(this, "Menu.MemoryDisplayMode", memOptions,
@@ -145,7 +154,7 @@ namespace SlimMonitor.src.UI.SettingsPage
             AddGroupToPage(group);
         }
 
-        private void CreateSourceCard(LiteSettingsGroup group)
+        private void CreateSourceCard(SlimSettingsGroup group)
         {
             var strAuto = LanguageManager.T("Menu.Auto");
             group.AddToggle(this, "Extra.ScanPowerDevices", () => Config.ScanPowerDevices, value => Config.ScanPowerDevices = value);
@@ -156,6 +165,8 @@ namespace SlimMonitor.src.UI.SettingsPage
                 () => Config.PreferredNetwork, v => Config.PreferredNetwork = v ?? "");
             _cbGpu = group.AddComboPair(this, LanguageManager.T("Menu.GpuSource"), [(strAuto, "")],
                 () => Config.PreferredGpu, v => Config.PreferredGpu = v ?? "");
+            _cbBattery = group.AddComboPair(this, LanguageManager.T("Menu.BatterySource"), [(strAuto, "")],
+                () => Config.PreferredBattery, v => Config.PreferredBattery = v ?? "");
             _cbMobo = group.AddComboPair(this, LanguageManager.T("Items.MOBO.Temp"), [(strAuto, "")],
                 () => Config.PreferredMoboTemp, v => Config.PreferredMoboTemp = v ?? "");
             _cbFanCpu = group.AddComboPair(this, LanguageManager.T("Items.CPU.Fan"), [(strAuto, "")],
@@ -166,31 +177,33 @@ namespace SlimMonitor.src.UI.SettingsPage
                 () => Config.PreferredCaseFan, v => Config.PreferredCaseFan = v ?? "");
         }
 
-        private void CreateCalibrationCard(LiteSettingsGroup group)
+        private void CreateCalibrationCard(SlimSettingsGroup group)
         {
             group.AddHint(LanguageManager.T("Menu.CalibrationTip"));
             foreach (var rule in HardwareCalibration.Rules)
             {
                 string Manual() => Config.ManualLimits.TryGetValue(rule.Key, out var limit)
                     ? limit.ToString(CultureInfo.InvariantCulture) : "";
-                var input = new LiteNumberInput(Manual(), rule.Unit, width: 110, allowEmpty: true);
+                var input = new SlimNumberInput(Manual(), rule.Unit, width: 110, allowEmpty: true);
                 input.Inner.PlaceholderText = rule.Learned(Config).ToString("0", CultureInfo.InvariantCulture);
                 input.Inner.TextChanged += (_, _) =>
                 {
                     string text = input.Inner.Text.Trim();
                     if (text.Length == 0) Config.ManualLimits.Remove(rule.Key);
-                    else if (LiteNumberInput.TryNumber(text, out double value)
-                        && value >= 1 && value <= rule.Ceiling)
+                    else if (SlimNumberInput.TryNumber(text, out double value)
+                        && value >= 1 && value <= rule.ManualCeiling)
                         Config.ManualLimits[rule.Key] = (float)value;
+                    else { input.Inner.ForeColor = UIColors.TextCrit; return; }
+                    input.Inner.ForeColor = UIColors.TextMain;
                 };
                 input.Inner.Leave += (_, _) => input.Inner.Text = Manual();
-                group.AddItem(new LiteSettingsItem(LanguageManager.T("Items." + rule.Key), input));
+                group.AddItem(new SlimSettingsItem(LanguageManager.T("Items." + rule.Key), input));
             }
         }
 
         private void CreateSystemCard()
         {
-            var group = new LiteSettingsGroup(LanguageManager.T("Menu.SystemSettings"));
+            var group = new SlimSettingsGroup(LanguageManager.T("Menu.SystemSettings"));
 
             group.AddComboIndex(this, "Menu.Language", ["简体中文", "English"],
                 () => LanguageManager.Normalize(Config.Language) == "zh" ? 0 : 1,

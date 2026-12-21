@@ -2,9 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using LibreHardwareMonitor.Hardware;
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 
-namespace SlimMonitor.src.SystemServices
+namespace SlimMonitor.SystemServices
 {
     /// <summary>
     /// 组件处理器：负责 CPU 和 GPU 的复杂数值加工（聚合、修正、过滤）
@@ -106,22 +106,22 @@ namespace SlimMonitor.src.SystemServices
         /// <summary>
         /// 获取复合数值 (频率、功耗等带修正或过滤逻辑的数值)
         /// </summary>
-        public float? GetCompositeValue(string key, Dictionary<string, ISensor> sensorCache)
+        public float? GetCompositeValue(string key, Dictionary<string, ISensor> sensorCache, Settings? settings = null)
         {
             if (key == "CPU.Clock")
             {
                 if (_sensorMap.CpuCoreCache.Count == 0) return null;
                 double sum = 0; int count = 0; float maxRaw = 0;
                 
-                // Zen 5 频率修正逻辑
+                // 仅当总线和全部有效核心频率都明显偏低时修正异常十倍量纲。
                 float correctionFactor = 1.0f;
                 if (_sensorMap.CpuBusSpeedSensor is { Value: not null } busSensor && HardwareRules.Has(busSensor.Hardware.Name, "AMD Ryzen"))
                 {
                     float bus = _sensorMap.CpuBusSpeedSensor.Value.Value;
-                    if (bus > 1.0f && bus < 20.0f) 
+                    if (bus is >= 8 and <= 12 && _sensorMap.CpuCoreCache.All(core => core.Clock?.Value is null or < 800))
                     { 
                         float factor = 100.0f / bus; 
-                        if (factor > 2.0f && factor < 10.0f) correctionFactor = factor; 
+                        if (factor is >= 8 and <= 13) correctionFactor = factor;
                     }
                 }
 
@@ -141,14 +141,14 @@ namespace SlimMonitor.src.SystemServices
                 if (sensorCache.TryGetValue("CPU.Power", out var s) && s.Value.HasValue) 
                 { 
                     // 熔断保护：过滤异常高功耗
-                    if (s.Value.Value > HardwareCalibration.Ceiling(key)) return null;
+                    if (s.Value.Value > HardwareCalibration.Ceiling(key, settings)) return null;
                     return s.Value.Value; 
                 }
                 return null;
             }
 
             if (key is "GPU.Clock" or "GPU.Power" && sensorCache.TryGetValue(key, out var gpu))
-                return gpu.Value is float v && v >= 0 && v <= HardwareCalibration.Ceiling(key) ? v : null;
+                return gpu.Value is float v && v >= 0 && v <= HardwareCalibration.Ceiling(key, settings) ? v : null;
             return null;
         }
     }

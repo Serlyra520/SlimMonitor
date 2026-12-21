@@ -1,4 +1,4 @@
-namespace SlimMonitor.src.UI.Helpers;
+namespace SlimMonitor.UI.Helpers;
 
 internal enum DockEdge { None, Left, Right, Top, Bottom }
 
@@ -25,6 +25,10 @@ internal static class OverlayDock
         void Consider(DockEdge edge, int distance, Point target)
         {
             distance = Math.Abs(distance);
+            if (edge is DockEdge.Left or DockEdge.Right && bounds.Height <= area.Height)
+                target.Y = Math.Clamp(target.Y, area.Top, area.Bottom - bounds.Height);
+            if (edge is DockEdge.Top or DockEdge.Bottom && bounds.Width <= area.Width)
+                target.X = Math.Clamp(target.X, area.Left, area.Right - bounds.Width);
             if (distance >= nearest) return;
             var outside = new Rectangle(target, bounds.Size);
             // 隐藏部分不得进入相邻显示器或盖住任务栏。
@@ -38,7 +42,7 @@ internal static class OverlayDock
             best = edge;
             hidden = target;
         }
-        if (bounds.Width > strip && bounds.Height > strip && Rectangle.Inflate(area, tolerance, tolerance).Contains(bounds))
+        if (bounds.Width > strip && bounds.Height > strip && bounds.IntersectsWith(area))
         {
             Consider(DockEdge.Left, bounds.Left - area.Left, new(area.Left + strip - bounds.Width, bounds.Top));
             Consider(DockEdge.Right, area.Right - bounds.Right, new(area.Right - strip, bounds.Top));

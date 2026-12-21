@@ -1,7 +1,7 @@
 using System.Reflection;
 using System.Text.Json;
 
-namespace SlimMonitor.src.SystemServices;
+namespace SlimMonitor.SystemServices;
 
 internal static class ReleaseUpdates
 {

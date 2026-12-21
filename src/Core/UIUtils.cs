@@ -4,7 +4,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Linq;
 
-namespace SlimMonitor.src.Core
+namespace SlimMonitor.Core
 {
     /// <summary>
     /// SlimMonitor UI Utilities (Refactored)
@@ -52,6 +52,7 @@ namespace SlimMonitor.src.Core
                     if (!control.IsDisposed && !control.Disposing) action();
                 });
             }
+            catch (ObjectDisposedException) { }
             catch (InvalidOperationException) when (!control.IsHandleCreated || control.IsDisposed || control.Disposing)
             {
                 // 窗口在投递前已关闭。
@@ -159,34 +160,34 @@ namespace SlimMonitor.src.Core
         public static void FillRoundRect(Graphics g, Rectangle r, int radius, Color c)
         {
             if (r.Width <= 0 || r.Height <= 0) return;
-            using var brush = new SolidBrush(c);
+            var brush = GetBrush(c);
             using var path = RoundRect(r, radius);
             g.FillPath(brush, path);
         }
 
-        public static void DrawBar(Graphics g, MetricItem item, Theme t)
+        internal static void DrawBar(Graphics g, MetricItem.Display display, Theme t, Rectangle barRect)
         {
-            if (item.BarRect.Width <= 0 || item.BarRect.Height <= 0) return;
+            if (barRect.Width <= 0 || barRect.Height <= 0) return;
 
             // Background
-            using (var bgPath = RoundRect(item.BarRect, item.BarRect.Height / 2))
+            using (var bgPath = RoundRect(barRect, barRect.Height / 2))
             {
                 g.FillPath(GetBrush(t.Color.BarBackground), bgPath);
             }
 
             // 2. Value Bar
             // [Refactor] CachedPercent already includes visual correction (min 5%, max 100%) via MetricUtils.GetProgressValue
-            double percent = item.CachedPercent; 
+            double percent = display.Percent;
             
-            int w = (int)(item.BarRect.Width * percent);
+            int w = (int)(barRect.Width * percent);
             if (w < 1 && percent > 0) w = 1; // 绝对防御：只要有百分比，至少画1像素
 
             // Color
-            Color barColor = GetStateColor(item.CachedColorState, t, false);
+            Color barColor = GetStateColor(display.State, t, false);
 
             if (w > 0)
             {
-                Rectangle bar = new Rectangle(item.BarRect.X, item.BarRect.Y, w, item.BarRect.Height);
+                Rectangle bar = new Rectangle(barRect.X, barRect.Y, w, barRect.Height);
                 if (bar.Width > 0 && bar.Height > 0)
                 {
                     using (var fgPath = RoundRect(bar, bar.Height / 2))

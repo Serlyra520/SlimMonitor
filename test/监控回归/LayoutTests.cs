@@ -1,7 +1,7 @@
 using System.Text.Json;
 using SlimMonitor;
-using SlimMonitor.src.Core;
-using SlimMonitor.src.UI.Helpers;
+using SlimMonitor.Core;
+using SlimMonitor.UI.Helpers;
 
 internal static class LayoutTests
 {
@@ -23,6 +23,13 @@ internal static class LayoutTests
                 $"legacy horizontal={horizontal}, canvas={free}");
         }
 
+        var legacy = JsonSerializer.Deserialize<MonitorItemConfig>("""{"Key":"FPS","UserLabel":" ","TaskbarLabel":" ","UnitPanel":"","UnitTaskbar":" Hz"}""")!;
+        Check(legacy.HidePanelLabel && legacy.HideTaskbarLabel && legacy.HidePanelUnit && !legacy.HideTaskbarUnit &&
+            legacy.UnitPanel == null && legacy.UnitTaskbar == " Hz", "legacy visibility sentinels migrate once");
+        var saved = JsonSerializer.Deserialize<MonitorItemConfig>(JsonSerializer.Serialize(legacy))!;
+        Check(saved.HidePanelUnit && saved.UserLabel == "" && saved.TaskbarLabel == "", "visibility roundtrip");
+
+        Check(MetricUtils.GetDisplayUnit("FPS", "F", " ") == "F", "spaces no longer suppress units");
         var seen = new HashSet<string>();
         foreach (var tint in new[] { Color.Gray, Color.SkyBlue, Color.Orange, Color.Orchid })
         foreach (double light in new[] { .12, .78 })
@@ -43,9 +50,20 @@ internal static class LayoutTests
         var groups = Enumerable.Range(0, 5).Select(i => new GroupLayoutInfo("CPU", [new MetricItem { Key = "CPU.Load" }])).ToList();
         var vertical = new UILayout(t);
         int single = vertical.Build(groups, 4, 1);
+        var compact = groups.Select(g => new GroupLayoutInfo(g.GroupName, g.Items) { HideTitle = true }).ToList();
+        int flat = vertical.Build(compact, 4, 1);
+        Check(flat < single && compact.Skip(1).All(g => g.Background.IsEmpty) &&
+            compact[0].Background.Contains(compact[^1].Bounds), "compact groups share one surface");
+        Check(compact[1].Items[0].Bounds.Top - compact[0].Items[0].Bounds.Bottom == t.Layout.ItemGap,
+            "hidden group leaves only item spacing");
+        vertical.Build(compact, 4, 2);
+        Check(compact.Count(g=> !g.Background.IsEmpty) == 2, "separate compact columns");
         int multi = vertical.Build(groups, 4, 3);
         Check(vertical.PanelWidth == 3 * t.Layout.Width && multi < single &&
             groups.All(g => !groups.Any(o => o != g && o.Bounds.IntersectsWith(g.Bounds))), "disjoint vertical columns");
+        var rects = groups.Select(g => g.Bounds).DistinctBy(r => r.Left).ToArray();
+        Check(rects.Length == 3 && rects[1].Left - rects[0].Right == t.Layout.Padding &&
+            rects[2].Right == vertical.PanelWidth - t.Layout.Padding, "equal outer and column spacing");
         vertical.Build(groups, 4, 4, t.Layout.Width + 50);
         Check(vertical.PanelWidth == t.Layout.Width, "narrow screen fits one column");
         var items = Enumerable.Range(0, 5).Select(i => new Column { Top = new MetricItem { Key = "CPU.Load", ShortLabel = "CPU" } }).ToList();
@@ -56,8 +74,17 @@ internal static class LayoutTests
         options.HorizontalSingleLine = true;
         int one = strip.Build(items);
         Check(one < two && items.All(c => c.BoundsBottom.IsEmpty), "single-row mode");
+        options.HorizontalBarHeight = 4;
+        int bars = strip.Build(items);
+        Check(bars > one && items.All(c => c.BarTop.Height > 0 && c.BoundsTop.Bottom <= c.BarTop.Top &&
+            c.BarTop.Bottom <= c.Bounds.Bottom), "single line horizontal progress bounds");
+        options.HorizontalSingleLine = false;
+        var paired = UIController.PackColumns(items.Select(c => c.Top!), false);
+        strip.Build(paired);
+        Check(paired[0].BarTop.Bottom <= paired[0].BoundsBottom.Top && !paired[0].BarBottom.IsEmpty &&
+            paired[^1].BarBottom.IsEmpty, "double row bars independent");
         new HorizontalLayout(t, 200, LayoutMode.Taskbar, options).Build(items, 48);
-        Check(items.All(c => c.Bounds.Top == 0), "taskbar ignores desktop column count");
+        Check(items.All(c => c.Bounds.Top == 0 && c.BarTop.IsEmpty && c.BarBottom.IsEmpty), "taskbar ignores desktop column count");
     }
 
     private static void VerifyIsolation(Theme theme)
@@ -102,12 +129,10 @@ internal static class LayoutTests
         Check(original == Width(layout) && before.SequenceEqual(Draw()), "taskbar edits do not alter horizontal pixels or width");
         Check(metric.GetFormattedText(false) == "42.0%" && metric.GetFormattedText(true) == "42.0taskbar unit", "separate default units");
         int oldBar = Width(bar);
-        cpu.UserLabel = " ";
-        cpu.UnitPanel = "";
+        cpu.HidePanelLabel = cpu.HidePanelUnit = true;
         Check(Width(layout) < original && metric.GetFormattedText(false) == "42.0", "desktop hide label and unit");
         Check(Width(bar) == oldBar, "desktop edits do not alter taskbar width");
-        cpu.UserLabel = "浮窗负载";
-        cpu.UnitPanel = null;
+        cpu.HidePanelLabel = cpu.HidePanelUnit = false;
         cfg.HorizontalInnerSpacing = 32;
         Check(Width(layout) > original && Width(bar) == oldBar, "independent inner spacing");
         Check(!JsonSerializer.Serialize(cfg).Contains("HorizontalFollowsTaskbar"), "legacy sort link retired");

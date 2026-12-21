@@ -2,10 +2,10 @@ using System.Diagnostics;
 using System.Reflection;
 using LibreHardwareMonitor.Hardware;
 using SlimMonitor;
-using SlimMonitor.src.Core;
-using SlimMonitor.src.Core.Actions;
-using SlimMonitor.src.SystemServices;
-using SlimMonitor.src.UI;
+using SlimMonitor.Core;
+using SlimMonitor.Core.Actions;
+using SlimMonitor.SystemServices;
+using SlimMonitor.UI;
 
 internal static class MetricTests
 {
@@ -156,7 +156,7 @@ internal static class MetricTests
         Check(buckets.Read([2, 4], 1000) == null, "retire exited PIDs");
         if (!live) return;
 
-        using (var counters = new SlimMonitor.src.SystemServices.PerformanceCounterManager())
+        using (var counters = new SlimMonitor.SystemServices.PerformanceCounterManager())
         {
             var config = new Settings { UseWinPerCounters = true, IgnoreSmbTraffic = false };
             config.InitDefaultItems();

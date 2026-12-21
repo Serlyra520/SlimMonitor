@@ -1,10 +1,11 @@
 using System.Diagnostics;
 
-namespace SlimMonitor.src.Core;
+namespace SlimMonitor.Core;
 
 internal static class DiagnosticsLog
 {
     private static readonly object Gate = new();
+    private static readonly Dictionary<string, long> Recent = new();
 
     internal static void Write(string source, Exception error)
     {
@@ -13,6 +14,9 @@ internal static class DiagnosticsLog
         {
             lock (Gate)
             {
+                long now = Environment.TickCount64;
+                if (Recent.TryGetValue(source, out long last) && now - last < 30000) return;
+                Recent[source] = now;
                 string file = Path.Combine(AppPaths.Data, "SlimMonitor_Error.log");
                 if (File.Exists(file) && new FileInfo(file).Length > 1048576)
                     File.Move(file, file + ".bak", true);

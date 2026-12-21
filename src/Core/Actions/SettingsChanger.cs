@@ -1,8 +1,8 @@
 using System.Linq;
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 using System.Reflection;
 using System.Collections.Generic;
-namespace SlimMonitor.src.Core.Actions
+namespace SlimMonitor.Core.Actions
 {
     /// <summary>
     /// 封装所有修改 Settings 对象的逻辑。
@@ -20,6 +20,7 @@ namespace SlimMonitor.src.Core.Actions
             .Where(p => p.CanWrite && p.CanRead && p.Name is not (
                 nameof(Settings.LastAutoNetwork) or nameof(Settings.LastAutoDisk) or nameof(Settings.LatestRelease) or
                 nameof(Settings.LastUpdateCheckUtc) or nameof(Settings.ScreenDevice) or nameof(Settings.Position) or
+                nameof(Settings.DetectedRamTotalGB) or nameof(Settings.DetectedGpuVramTotalGB) or
                 nameof(Settings.MaxLimitTipShown) or nameof(Settings.SessionUploadBytes) or nameof(Settings.SessionDownloadBytes)))
             .ToArray();
 
@@ -38,7 +39,7 @@ namespace SlimMonitor.src.Core.Actions
                 }
                 
                 // 2. 特殊处理集合类型
-                if (p.Name == "MonitorItems")
+                if (p.Name == nameof(Settings.MonitorItems))
                 {
                     UpdateMonitorList(live, draft.MonitorItems);
                     continue;
@@ -53,14 +54,19 @@ namespace SlimMonitor.src.Core.Actions
                     live.DefaultCanvas = draft.DefaultCanvas.Copy();
                     continue;
                 }
-                if (p.Name == "Thresholds")
+                if (p.Name == nameof(Settings.Thresholds))
                 {
                     // 阈值是 Class 类型 (ThresholdsSet)，必须深拷贝
                     live.Thresholds = draft.Thresholds.Copy();
                     continue;
                 }
                 // 3. 特殊处理字典类型
-                 if (p.Name == "GroupAliases")
+                if (p.Name == nameof(Settings.HiddenGroupTitles))
+                {
+                    live.HiddenGroupTitles = new(draft.HiddenGroupTitles, StringComparer.OrdinalIgnoreCase);
+                    continue;
+                }
+                if (p.Name == nameof(Settings.GroupAliases))
                 {
                      live.GroupAliases = new Dictionary<string, string>(draft.GroupAliases);
                      continue;

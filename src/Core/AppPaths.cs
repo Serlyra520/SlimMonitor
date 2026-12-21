@@ -1,4 +1,4 @@
-namespace SlimMonitor.src.Core;
+namespace SlimMonitor.Core;
 
 internal static class AppPaths
 {

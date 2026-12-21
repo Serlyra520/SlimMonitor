@@ -3,11 +3,11 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
-using SlimMonitor.src.Core;
-using SlimMonitor.src.Core.Actions;
-using SlimMonitor.src.SystemServices;
+using SlimMonitor.Core;
+using SlimMonitor.Core.Actions;
+using SlimMonitor.SystemServices;
 
-namespace SlimMonitor.src.UI.Helpers
+namespace SlimMonitor.UI.Helpers
 {
     /// <summary>
     /// 主窗口业务助手 (Business Helper)
@@ -113,6 +113,7 @@ namespace SlimMonitor.src.UI.Helpers
             _topMostTimer.Enabled = _cfg.TopMost && _cfg.OverlayRecoverySeconds > 0;
         }
 
+        private long _lastRepair;
         private void TopMostTick(object? sender, EventArgs e)
         {
             if (!_cfg.TopMost || _cfg.HideMainForm || !_winHelper.CanInteract ||
@@ -123,8 +124,14 @@ namespace SlimMonitor.src.UI.Helpers
             if (!IsHidden && !Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(_form.Bounds)))
                 RestorePos();
 
-            if (!_winHelper.IsTopMostStyleApplied() || _winHelper.IsCovered())
+            if (_winHelper.FullscreenForeground()) return;
+            if (!_winHelper.IsTopMostStyleApplied()) _winHelper.RefreshTopMost(true);
+            else if (_winHelper.IsCovered() &&
+                (_lastRepair == 0 || Environment.TickCount64 - _lastRepair >= 10000))
+            {
+                _lastRepair = Environment.TickCount64;
                 _winHelper.RefreshTopMost(true);
+            }
         }
 
         private void AutoHideTick(object? sender, EventArgs e)
@@ -311,7 +318,7 @@ namespace SlimMonitor.src.UI.Helpers
 
         public void OpenTaskManager()
         {
-            try { Process.Start(new ProcessStartInfo("taskmgr") { UseShellExecute = true }); } catch { }
+            try { Process.Start(new ProcessStartInfo("taskmgr") { UseShellExecute = true }); } catch (Exception error) { DiagnosticsLog.Write("MainFormBizHelper", error); }
         }
 
         public void OpenSettings(string? page = null)

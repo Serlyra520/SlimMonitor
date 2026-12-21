@@ -1,7 +1,7 @@
-using SlimMonitor.src.Core;
-using SlimMonitor.src.UI.Helpers;
-using SlimMonitor.src.SystemServices.InfoService;
-using SlimMonitor.src.SystemServices;
+using SlimMonitor.Core;
+using SlimMonitor.UI.Helpers;
+using SlimMonitor.SystemServices.InfoService;
+using SlimMonitor.SystemServices;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -220,11 +220,18 @@ namespace SlimMonitor
                 await Task.Run(() => Sample(keys));
                 if (_disposed || _form.IsDisposed || _form.Disposing || keys != _keys) return;
                 (_readings, _pending) = (_pending, _readings);
+                if (TraceSessions.TakeNotice() is string notice)
+                    _form.ShowNotification("SlimMonitor", LanguageManager.T("Editor." + notice), ToolTipIcon.Warning);
                 bool calibrated = _calibration.Update(_cfg, _mon.FreshReadings, Environment.TickCount64);
+                if (_cfg.AutoDeviceChanged)
+                {
+                    _cfg.AutoDeviceChanged = false;
+                    _cfg.Save(background: true);
+                }
                 _cfg.SaveMaxRecordsIfDue();
                 if (_dashboard) InfoService.Instance.Update();
                 var power = _battery ? MetricUtils.GetPowerStatus() : default;
-                var capacity = (Settings.DetectedRamTotalGB, Settings.DetectedGpuVramTotalGB);
+                var capacity = (_cfg.DetectedRamTotalGB, _cfg.DetectedGpuVramTotalGB);
                 bool unitsChanged = power != _power || capacity != _capacity;
                 _power = power;
                 _capacity = capacity;
@@ -296,6 +303,7 @@ namespace SlimMonitor
                 .GroupBy(item => item.UIGroup)
                 .Select(group => new GroupLayoutInfo(group.Key, group.Select(CreateMetric).ToList())
                 {
+                    HideTitle = _cfg.HiddenGroupTitles.Contains(group.Key),
                     Label = _cfg.GroupAliases.GetValueOrDefault(group.Key, LanguageManager.GetOriginal("Groups." + group.Key))
                 }).ToList();
             _canvasValues.Clear();
@@ -354,7 +362,7 @@ namespace SlimMonitor
 
         private MetricItem CreateMetric(MonitorItemConfig cfg)
         {
-            var item = new MetricItem
+            var item = new MetricItem(_cfg)
             {
                 Key = cfg.Key, BoundConfig = cfg, Label = cfg.DefaultLabel, ShortLabel = cfg.DefaultShort
             };

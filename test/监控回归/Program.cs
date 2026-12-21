@@ -2,8 +2,8 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using SlimMonitor;
-using SlimMonitor.src.Core;
-using SlimMonitor.src.UI.Helpers;
+using SlimMonitor.Core;
+using SlimMonitor.UI.Helpers;
 
 static class Program
 {
@@ -59,7 +59,7 @@ static class Program
         Check(cfg.MonitorItems.All(x => x.Key != "DASH.Weather"), "legacy items");
         var live = new Settings { MemoryDisplayMode = 1 };
         typeof(Settings).GetField("_instance", BindingFlags.NonPublic | BindingFlags.Static)!.SetValue(null, live);
-        Settings.DetectedRamTotalGB = 0;
+        cfg.DetectedRamTotalGB = 0;
         Check(MetricUtils.GetUnitStr("MEM.Load", 60, MetricUtils.UnitContext.Panel) == "%", "unknown capacity");
         Check(!cfg.LogEnabled && cfg.OverlayHotkey == (Keys.Control | Keys.F1), "default log and shortcut");
         Check(cfg.SmartStyle && !cfg.AutoHorizontal && !cfg.ShowTaskbar && !cfg.AlertTempEnabled &&

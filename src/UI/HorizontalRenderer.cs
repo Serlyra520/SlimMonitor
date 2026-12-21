@@ -1,15 +1,8 @@
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 
 namespace SlimMonitor
 {
-    /// <summary>
-    /// 横版渲染器（基于列结构绘制）
-    /// 完全保留原版布局，不做任何功能添加。
-    /// 修复内容：
-    /// 1. Render 方法签名修复（支持 panelWidth）
-    /// 2. value/颜色 使用 UIUtils 统一入口 -> 升级为 MetricItem 缓存入口
-    /// 3. 删除文件内重复工具函数
-    /// </summary>
+    // 横向浮窗与任务栏共用文字排列，进度条仅用于浮窗。
     public static class HorizontalRenderer
     {
         public static void Render(Graphics g, Theme t, List<Column> cols, int panelWidth)
@@ -30,24 +23,26 @@ namespace SlimMonitor
             // 1. 绘制 Top
             if (col.BoundsTop != Rectangle.Empty && col.Top != null)
             {
-                DrawItem(g, col.Top, col.BoundsTop, t);
+                DrawItem(g, col.Top, col.BoundsTop, col.BarTop, t);
             }
 
             // 2. 绘制 Bottom
             if (col.BoundsBottom != Rectangle.Empty && col.Bottom != null)
             {
-                DrawItem(g, col.Bottom, col.BoundsBottom, t);
+                DrawItem(g, col.Bottom, col.BoundsBottom, col.BarBottom, t);
             }
         }
 
-        private static void DrawItem(Graphics g, MetricItem it, Rectangle rc, Theme t)
+        private static void DrawItem(Graphics g, MetricItem it, Rectangle rc, Rectangle bar, Theme t)
         {
-            string value = it.GetFormattedText(false);
-            Color valColor = it.GetTextColor(t);
+            var display = it.Format(false);
+            string value = display.Text;
+            Color valColor = display.TextColor(t);
 
             DrawPair(g, rc, it.Label, value, t.FontItem,
-                string.IsNullOrWhiteSpace(it.Label) ? t.FontItem : t.FontValue,
+                t.FontValue,
                 ThemeManager.ParseColor(t.Color.TextPrimary), valColor);
+            if (!bar.IsEmpty) UIUtils.DrawBar(g, display, t, bar);
         }
 
         internal static void DrawPair(Graphics g, Rectangle bounds, string label, string value,

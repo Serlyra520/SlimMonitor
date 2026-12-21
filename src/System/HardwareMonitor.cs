@@ -4,11 +4,11 @@ using System.Threading.Tasks;
 
 
 using LibreHardwareMonitor.Hardware;
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 using System.Linq;
 using System.Threading;
 
-namespace SlimMonitor.src.SystemServices
+namespace SlimMonitor.SystemServices
 {
     public sealed class HardwareMonitor : IDisposable
     {
@@ -64,18 +64,24 @@ namespace SlimMonitor.src.SystemServices
 
         public IReadOnlyList<ExtraMetric> DiscoverSensors()
         {
-            lock (_lock)
+            IHardware[] roots;
+            lock (_lock) roots = _disposed ? [] : _computer.Hardware.ToArray();
+            var result = new List<ExtraMetric>();
+            foreach (var hw in roots)
             {
-                if (_disposed) return [];
-                var result = new List<ExtraMetric>();
-                foreach (var hw in _computer.Hardware)
+                lock (_lock)
                 {
-                    try { UpdateWithSubHardware(hw); }
-                    catch (Exception e) { System.Diagnostics.Debug.WriteLine(e.Message); }
+                    if (_disposed || !_computer.Hardware.Contains(hw)) break;
+                    // 正常采样已预热的大部分设备只需遍历，避免指标库额外唤醒硬盘。
+                    if (hw.Sensors.Length == 0 && hw.HardwareType != HardwareType.Storage)
+                    {
+                        try { UpdateWithSubHardware(hw); }
+                        catch (Exception ex) { DiagnosticsLog.Write("Sensor.List", ex); }
+                    }
                     result.AddRange(ExtraMetric.Sensors(hw));
                 }
-                return result;
             }
+            return result;
         }
 
         private readonly HardwareValueProvider _valueProvider;
@@ -88,6 +94,7 @@ namespace SlimMonitor.src.SystemServices
         // 状态标记 (防止并发重载)
         private int _reloadPending;
         private readonly CancellationTokenSource _lifetime = new();
+        private readonly CancellationToken _token;
         private readonly object _sampleGate = new();
         private long _reloadAfter;
         private volatile bool _isOpening = true;
@@ -112,6 +119,7 @@ namespace SlimMonitor.src.SystemServices
         #region Constructor
         public HardwareMonitor(Settings cfg)
         {
+            _token = _lifetime.Token;
             _cfg = cfg;
             _sources = new Sources(cfg);
             Instance = this;
@@ -147,6 +155,7 @@ namespace SlimMonitor.src.SystemServices
             _perfCounterManager = new PerformanceCounterManager();
 
             // 2. 初始化服务
+            _computer.HardwareAdded += ConfigureSensors;
             _sensorMap = new SensorMap();
             _networkManager = new NetworkManager(_perfCounterManager);
             _diskManager = new DiskManager();
@@ -350,7 +359,7 @@ namespace SlimMonitor.src.SystemServices
         private void RequestReload(int delay)
         {
             if (_disposed || Interlocked.Exchange(ref _reloadPending, 1) != 0) return;
-            var token = _lifetime.Token;
+            var token = _token;
             _ = Task.Run(async () =>
             {
                 try
@@ -364,6 +373,7 @@ namespace SlimMonitor.src.SystemServices
             });
         }
 
+        // 回归测试通过 InternalsVisibleTo 使用与采样线程相同的映射。
         internal static void ReadSelected(IHardware root, IEnumerable<ExtraMetric> selected, Dictionary<string, float> readings)
         {
             ReadSensors(root, selected.ToDictionary(m => (m.Target, m.Sensor), m => m.Key), readings);
@@ -394,6 +404,7 @@ namespace SlimMonitor.src.SystemServices
                 }
                 _extended.Dispose();
                 _fpsCounter.Dispose();
+                _lifetime.Dispose();
                 if (Instance == this) Instance = null;
             }
         }
@@ -415,7 +426,6 @@ namespace SlimMonitor.src.SystemServices
                         _computer.Open();
                         WarmUpMotherboardSensors();
                         WarmUpBatterySensors();
-                        DisableSensorHistory();
 
                         // 预热已启用的 GPU 传感器。
                         _sensorMap.Rebuild(_computer, _cfg);
@@ -457,7 +467,7 @@ namespace SlimMonitor.src.SystemServices
                 if (IsMotherboardSensorHardware(hw))
                 {
                     try { UpdateWithSubHardware(hw); }
-                    catch { }
+                    catch (Exception error) { DiagnosticsLog.Write("HardwareMonitor", error); }
                 }
             }
         }
@@ -471,7 +481,7 @@ namespace SlimMonitor.src.SystemServices
                 if (hw.HardwareType == HardwareType.Battery)
                 {
                     try { hw.Update(); }
-                    catch { }
+                    catch (Exception error) { DiagnosticsLog.Write("HardwareMonitor", error); }
                 }
             }
         }
@@ -484,6 +494,7 @@ namespace SlimMonitor.src.SystemServices
             if (now >= _nextTrafficSave)
             {
                 _nextTrafficSave = now + 60000;
+                TrafficLogger.ApplyRetention(_cfg.TrafficRetentionDays);
                 TrafficLogger.SaveInBackground();
             }
             return seconds > 5 ? 0 : seconds;
@@ -528,7 +539,7 @@ namespace SlimMonitor.src.SystemServices
 
 
                     // 2. 清理字符串池
-                    Settings.DetectedGpuVramTotalGB = 0;
+                    _cfg.DetectedGpuVramTotalGB = 0;
                     _lastValidMap.Clear();
 
                     // 3. 关闭旧硬件服务
@@ -541,7 +552,6 @@ namespace SlimMonitor.src.SystemServices
                     WarmUpMotherboardSensors();
                     WarmUpBatterySensors();
 
-                    DisableSensorHistory();
 
                     // 建图包含显卡更新，必须与正常采集、硬件关闭保持在同一把锁内。
                     _sensorMap.Rebuild(_computer, _cfg);
@@ -556,15 +566,16 @@ namespace SlimMonitor.src.SystemServices
             }
         }
 
-        // =========================================================
-        // ★★★ 核心修复：禁用所有传感器的历史记录 ★★★
-        // 这将阻止 LibreHardwareMonitor 在内存中保留 24 小时的数据缓存
-        // =========================================================
-        private void DisableSensorHistory()
+        // 在硬件树建立、热插拔及后续传感器激活时关闭库的重复历史缓存。
+        private static void ConfigureSensors(IHardware hw)
         {
-            try { _computer.Accept(new DisableHistoryVisitor()); }
-            catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[MemoryFix] Failed: {ex.Message}"); }
+            hw.SensorAdded -= DisableHistory;
+            hw.SensorAdded += DisableHistory;
+            foreach (var sensor in hw.Sensors) DisableHistory(sensor);
+            foreach (var child in hw.SubHardware) ConfigureSensors(child);
         }
+
+        private static void DisableHistory(ISensor sensor) => sensor.ValuesTimeWindow = TimeSpan.Zero;
 
         // 递归更新子硬件，确保 SuperIO 刷新
         private void UpdateWithSubHardware(IHardware hw)
@@ -638,38 +649,6 @@ namespace SlimMonitor.src.SystemServices
             return hw.HardwareType == HardwareType.Motherboard ||
                    hw.HardwareType == HardwareType.SuperIO;
         }
-        #endregion
-
-        #region Inner Visitors
-        // ★★★ 核心修复：禁用所有传感器的历史记录 ★★★
-        /// <summary>
-        /// 专用访问器：将所有 Sensor 的 ValuesTimeWindow 设为 0
-        /// </summary>
-        private class DisableHistoryVisitor : IVisitor
-        {
-            public void VisitComputer(IComputer computer) => computer.Traverse(this);
-            public void VisitHardware(IHardware hardware)
-            {
-                foreach (var sub in hardware.SubHardware) sub.Accept(this);
-                foreach (var sensor in hardware.Sensors) VisitSensor(sensor);
-            }
-            private readonly Dictionary<Type, System.Reflection.PropertyInfo?> _windows = new();
-            public void VisitSensor(ISensor sensor)
-            {
-                // ★ 关键：通过反射设置 ValuesTimeWindow = TimeSpan.Zero
-                // 因为 ISensor 接口通常不暴露这个属性，它属于具体的 Sensor 类
-                try
-                {
-                    var type = sensor.GetType();
-                    if (!_windows.TryGetValue(type, out var prop))
-                        _windows[type] = prop = type.GetProperty("ValuesTimeWindow");
-                    if (prop != null && prop.CanWrite) prop.SetValue(sensor, TimeSpan.Zero);
-                }
-                catch { }
-            }
-            public void VisitParameter(IParameter parameter) { }
-        }
-
         #endregion
     }
 }

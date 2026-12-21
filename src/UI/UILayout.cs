@@ -1,4 +1,4 @@
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -12,6 +12,8 @@ namespace SlimMonitor
     /// </summary>
     public class GroupLayoutInfo
     {
+        public bool HideTitle { get; init; }
+        internal Rectangle Background { get; set; }
         public string GroupName { get; set; }
         // ★★★ 新增：缓存组标签 (防止渲染循环重复申请字符串) ★★★
         public string Label { get; set; } = ""; 
@@ -54,46 +56,52 @@ namespace SlimMonitor
                 while (end < groups.Count - remaining + 1 &&
                        Math.Abs(groups[end].Bounds.Bottom - target) <= Math.Abs(groups[end - 1].Bounds.Bottom - target))
                     end++;
-                height = Math.Max(height, BuildColumn(groups, barHeight, start, end, i * width));
+                // 保留总面板宽度，各列平分原先重复的内侧留白。
+                int span = PanelWidth - _t.Layout.Padding;
+                int left = i * span / count;
+                int right = (i + 1) * span / count;
+                height = Math.Max(height, BuildColumn(groups, barHeight, start, end, left, right - left));
                 start = end;
             }
             return height;
         }
 
-        private int BuildColumn(List<GroupLayoutInfo> groups, int barHeight, int start, int end, int offset)
+        private int BuildColumn(List<GroupLayoutInfo> groups, int barHeight, int start, int end, int offset, int? stride = null)
         {
             float s = _t.Layout.LayoutScale; 
             if (s <= 0) s = 1.0f;
 
             // 将写死的像素值进行缩放
-            int innerPad = (int)(10 * s);      // 原本是 10
+            int innerPad = (int)Math.Round(10 * s);      // 原本是 10
             int innerPadTotal = innerPad * 2;  // 原本是 20
             int barH = (int)Math.Round(Math.Clamp(barHeight, 0, 8) * s);
-            int barBotGap = (int)(3 * s);      // 原本是 3
+            int barBotGap = (int)Math.Round(3 * s);      // 原本是 3
 
             int x = offset + _t.Layout.Padding;
 
             int y = _t.Layout.Padding;
-            int w = _t.Layout.Width - _t.Layout.Padding * 2;
+            int w = (stride ?? (_t.Layout.Width - _t.Layout.Padding)) - _t.Layout.Padding;
             int rowH = Math.Max(_t.FontItem.Height + _t.FontValue.Height, _t.Layout.RowHeight);
             var buffer2Col = new List<MetricItem>(2);
 
             // 1. 主标题占位
             string title = LanguageManager.T("Title");
             if (_t.Layout.ShowTitle && !string.IsNullOrEmpty(title) && title != "Title")
-                y += _t.FontTitle.Height + (int)(10 * s);
-            int labelSpace = _t.Layout.ShowGroups ? _t.FontGroup.Height + _t.Layout.GroupTitleOffset : 0;
-            y += labelSpace;
-
-            // 2. [移除] 旧版 Dashboard 布局逻辑 (已整合进分组循环)
-            // ==========================================================================================
-            // if (Dashboard == null) Dashboard = new DashboardInfo(); ...
-            
-            // 3. 遍历分组
+                y += _t.FontTitle.Height + (int)Math.Round(10 * s);
+            bool Compact(int i) => !_t.Layout.ShowGroups || groups[i].HideTitle;
+            int labelHeight = _t.FontGroup.Height + _t.Layout.GroupTitleOffset;
+            GroupLayoutInfo? surface = null;
             for (int idx = start; idx < end; idx++)
             {
                 var g = groups[idx];
-                
+                bool joinPrevious = idx > start && Compact(idx) && Compact(idx - 1);
+                bool joinNext = idx + 1 < end && Compact(idx) && Compact(idx + 1);
+                if (!Compact(idx))
+                    y += idx == start ? labelHeight : Math.Max(labelHeight, _t.Layout.GroupSpacing) + _t.Layout.GroupBottom;
+                else if (idx > start) y += Math.Max(0, _t.Layout.ItemGap);
+                if (!joinPrevious) surface = g;
+                g.Background = Rectangle.Empty;
+
                 // --- 策略判断：是 Dashboard、双列模式还是普通模式？ ---
                 bool isDashboard = g.GroupName.Equals("DASH", StringComparison.OrdinalIgnoreCase);
                 
@@ -111,14 +119,9 @@ namespace SlimMonitor
                     groupPadding = Math.Max(2, groupPadding / 2);
                 }
 
-                // 计算起始 Y
-                int itemY = y + groupPadding;
-
-                // [Fix] 1.2.4 兼容：双列模式下，起始位置下移半个 Gap，以获得更多呼吸感并保持上下对称
-                if (isTwoColumnGroup) 
-                {
-                    itemY += _t.Layout.ItemGap / 2;
-                }
+                int topPad = joinPrevious ? 0 : groupPadding;
+                int bottomPad = joinNext ? 0 : groupPadding;
+                int itemY = y + topPad;
 
                 int startItemY = itemY; // 记录起始位置用于计算总高度
 
@@ -212,14 +215,10 @@ namespace SlimMonitor
                 }
 
                 // 3. 结算组高度
-                int groupHeight = groupPadding * 2 + contentHeight;
+                int groupHeight = topPad + bottomPad + contentHeight;
                 g.Bounds = new Rectangle(x, y, w, groupHeight);
-
-                // 4. 移动 Y 轴到下一组
-                if (idx < end - 1)
-                    y += groupHeight + Math.Max(labelSpace, _t.Layout.GroupSpacing) + _t.Layout.GroupBottom;
-                else
-                    y += groupHeight; 
+                surface!.Background = joinPrevious ? Rectangle.Union(surface.Background, g.Bounds) : g.Bounds;
+                y += groupHeight;
             }
 
             return y + _t.Layout.Padding; // 返回总高度

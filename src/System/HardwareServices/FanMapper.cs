@@ -1,7 +1,7 @@
 using LibreHardwareMonitor.Hardware;
-using static SlimMonitor.src.SystemServices.HardwareRules;
+using static SlimMonitor.SystemServices.HardwareRules;
 
-namespace SlimMonitor.src.SystemServices;
+namespace SlimMonitor.SystemServices;
 
 internal static class FanMapper
 {

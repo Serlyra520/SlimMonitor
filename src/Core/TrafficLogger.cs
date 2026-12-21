@@ -5,7 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json; // 如果报错，请引用 System.Text.Json NuGet包，或改用 Newtonsoft
 
-namespace SlimMonitor.src.Core
+namespace SlimMonitor.Core
 {
     // === 数据模型 ===
     public class TrafficData
@@ -60,7 +60,7 @@ namespace SlimMonitor.src.Core
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[TrafficLogger] 读取历史流量失败: {path}, {ex.Message}");
+                DiagnosticsLog.Write("Traffic", ex);
                 return null;
             }
         }
@@ -91,7 +91,7 @@ namespace SlimMonitor.src.Core
             if (File.Exists(_filePath))
             {
                 try { File.Copy(_filePath, _backupPath, true); }
-                catch (Exception ex) { Debug.WriteLine($"[TrafficLogger] 写入备份失败: {ex.Message}"); }
+                catch (Exception ex) { DiagnosticsLog.Write("Traffic", ex); }
             }
 
             File.Move(_tempPath, _filePath, true);
@@ -105,7 +105,7 @@ namespace SlimMonitor.src.Core
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[TrafficLogger] 清理临时文件失败: {ex.Message}");
+                DiagnosticsLog.Write("Traffic", ex);
             }
         }
 
@@ -135,6 +135,26 @@ namespace SlimMonitor.src.Core
         internal static Dictionary<string, DailyRecord> Snapshot()
         {
             lock (_dataLock) return CloneDataUnsafe().History;
+        }
+
+        private static DateTime _lastTrim;
+        private static int _retention;
+
+        internal static void ApplyRetention(int days)
+        {
+            DateTime today = DateTime.Today;
+            lock (_dataLock)
+            {
+                if (_lastTrim == today && _retention == days) return;
+                _lastTrim = today;
+                _retention = days;
+                if (days <= 0) return;
+                DateTime cutoff = today.AddDays(1 - days);
+                foreach (var key in Data.History.Keys.ToArray())
+                    if (DateTime.TryParseExact(key, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.None, out var date) && date < cutoff)
+                        _dirty |= Data.History.Remove(key);
+            }
         }
 
         internal static void ClearHistory()
@@ -180,7 +200,7 @@ namespace SlimMonitor.src.Core
                 catch (Exception ex)
                 {
                     lock (_dataLock) _dirty = true;
-                    Debug.WriteLine($"[TrafficLogger] 保存历史流量失败: {ex.Message}");
+                    DiagnosticsLog.Write("Traffic", ex);
                     CleanupTempFile();
                 }
             }

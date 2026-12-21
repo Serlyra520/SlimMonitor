@@ -3,9 +3,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using LibreHardwareMonitor.Hardware;
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 
-namespace SlimMonitor.src.SystemServices
+namespace SlimMonitor.SystemServices
 {
     public class DiskManager
     {
@@ -126,7 +126,7 @@ namespace SlimMonitor.src.SystemServices
 
             // C. 全盘扫描
             string sysPrefix = "";
-            try { sysPrefix = Path.GetPathRoot(Environment.SystemDirectory)?.Substring(0, 2) ?? ""; } catch { }
+            try { sysPrefix = Path.GetPathRoot(Environment.SystemDirectory)?.Substring(0, 2) ?? ""; } catch (Exception ex) { DiagnosticsLog.Write("Disk.Root", ex); }
 
             IHardware? bestHw = null;
             double bestScore = double.MinValue;
@@ -165,6 +165,7 @@ namespace SlimMonitor.src.SystemServices
                 if (cfg.LastAutoDisk != HardwareScanner.Id(bestHw))
                 {
                     cfg.LastAutoDisk = HardwareScanner.Id(bestHw);
+                    cfg.AutoDeviceChanged = true;
                 }
             }
 

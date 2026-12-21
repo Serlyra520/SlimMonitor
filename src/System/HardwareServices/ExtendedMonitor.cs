@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Net.NetworkInformation;
 
-namespace SlimMonitor.src.SystemServices;
+namespace SlimMonitor.SystemServices;
 
 // 扩展计数器单独采样，慢速设备查询不会阻塞硬件树或 WinForms 消息循环。
 internal sealed class ExtendedMonitor : IDisposable
@@ -55,7 +55,8 @@ internal sealed class ExtendedMonitor : IDisposable
         {
             _requested = (page, battery, disks);
             _nextSlow = now + (page ? 5000 : 30000);
-            _slowTask = Task.Run(() => SystemReadings.Slow(page, battery, disks, _lifetime.Token), _lifetime.Token);
+            var token = _lifetime.Token;
+            _slowTask = Task.Run(() => SystemReadings.Slow(page, battery, disks, token), token);
         }
         var memory = new Dictionary<string, double>();
         if (metrics.Any(m => m.Kind is "Available" or "Commit" or "Limit" or "CommitLoad"))
@@ -134,6 +135,7 @@ internal sealed class ExtendedMonitor : IDisposable
             _read.Dispose();
             _write.Dispose();
             _process.Dispose();
+            _lifetime.Dispose();
         }
     }
 }

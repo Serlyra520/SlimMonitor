@@ -2,7 +2,7 @@ using System.Management;
 using System.Runtime.InteropServices;
 using System.Net.NetworkInformation;
 
-namespace SlimMonitor.src.SystemServices;
+namespace SlimMonitor.SystemServices;
 
 internal static class SystemReadings
 {
@@ -50,7 +50,7 @@ internal static class SystemReadings
         try { action(); }
         catch (Exception e) when (e is ManagementException or COMException or UnauthorizedAccessException or InvalidCastException)
         {
-            System.Diagnostics.Debug.WriteLine(e.Message);
+            SlimMonitor.Core.DiagnosticsLog.Write("WMI", e);
         }
     }
 

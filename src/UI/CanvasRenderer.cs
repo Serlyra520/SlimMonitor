@@ -1,4 +1,4 @@
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 
 namespace SlimMonitor;
 
@@ -22,16 +22,21 @@ internal static class CanvasRenderer
         {
             if (!metrics.TryGetValue(item.Key, out var metric)) continue;
             var r = Pixels(item.Bounds, scale);
-            string value = metric.GetFormattedText(false, string.IsNullOrEmpty(item.Unit) ? null : item.Unit, requireValue: true);
-            var color = automatic || string.IsNullOrEmpty(item.Color) ? metric.GetTextColor(theme) : ThemeManager.ParseColor(item.Color);
-            var label = string.IsNullOrEmpty(item.Label) ? metric.Label : item.Label;
+            var display = metric.Format(false, string.IsNullOrEmpty(item.Unit) ? null : item.Unit, requireValue: true,
+                hideUnit: item.HideUnit ?? (string.IsNullOrWhiteSpace(item.Unit) && metric.BoundConfig?.HidePanelUnit == true));
+            string value = display.Text;
+            var color = automatic || string.IsNullOrEmpty(item.Color) ? display.TextColor(theme) : ThemeManager.ParseColor(item.Color);
+            bool hidden = item.HideLabel ?? (string.IsNullOrWhiteSpace(item.Label) && metric.BoundConfig?.HidePanelLabel == true);
+            string label = hidden ? "" : !string.IsNullOrWhiteSpace(item.Label) ? item.Label :
+                !string.IsNullOrWhiteSpace(metric.BoundConfig?.UserLabel) ? metric.BoundConfig.UserLabel :
+                metric.BoundConfig?.DefaultLabel ?? metric.Label;
             var font = UIUtils.GetFont(theme.Font.ValueFamily, item.Size * fontScale, theme.Font.Bold);
             if (item.Style == CanvasStyle.Stack)
             {
                 UIUtils.FillRoundRect(g, r, Math.Min(r.Height / 2, (int)(scale * theme.Layout.GroupRadius / Math.Max(.01f, theme.Layout.LayoutScale))),
                     ThemeManager.ParseColor(theme.Color.GroupBackground));
                 r.Inflate(-gap, -gap);
-                int top = Math.Min(labelFont.Height + gap, r.Height / 2);
+                int top = hidden ? 0 : Math.Min(labelFont.Height + gap, r.Height / 2);
                 TextRenderer.DrawText(g, label, labelFont, new Rectangle(r.X, r.Y, r.Width, top),
                     labelColor, flags | TextFormatFlags.HorizontalCenter);
                 r.Y += top;
@@ -41,9 +46,9 @@ internal static class CanvasRenderer
             {
                 var bar = new Rectangle(r.X, r.Bottom - gap, r.Width, Math.Max(1, gap / 2));
                 UIUtils.FillRoundRect(g, bar, bar.Height/2, ThemeManager.ParseColor(theme.Color.BarBackground));
-                bar.Width = (int)(bar.Width * Math.Clamp(metric.CachedPercent, 0, 1));
+                bar.Width = (int)(bar.Width * Math.Clamp(display.Percent, 0, 1));
                 UIUtils.FillRoundRect(g, bar, bar.Height/2, automatic || string.IsNullOrEmpty(item.Color)
-                    ? UIUtils.GetStateColor(metric.CachedColorState, theme, false) : color);
+                    ? UIUtils.GetStateColor(display.State, theme, false) : color);
                 r.Height -= gap + bar.Height;
             }
             bool pair = item.Style is CanvasStyle.Pair or CanvasStyle.Meter;

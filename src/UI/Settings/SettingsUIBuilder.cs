@@ -3,10 +3,10 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
-using SlimMonitor.src.Core;
-using SlimMonitor.src.UI.Controls;
+using SlimMonitor.Core;
+using SlimMonitor.UI.Controls;
 
-namespace SlimMonitor.src.UI.SettingsPage
+namespace SlimMonitor.UI.SettingsPage
 {
     /// <summary>
     /// UI Builder Extension Methods
@@ -19,65 +19,77 @@ namespace SlimMonitor.src.UI.SettingsPage
         // =============================================================
 
         /// <summary>
-        /// Adds a toggle switch (LiteCheck)
+        /// Adds a toggle switch (SlimCheck)
         /// </summary>
-        public static LiteCheck AddToggle(this LiteSettingsGroup group, SettingsPageBase page, string titleKey, Func<bool> get, Action<bool> set)
+        public static SlimCheck AddToggle(this SlimSettingsGroup group, SettingsPageBase page, string titleKey, Func<bool> get, Action<bool> set)
         {
-            var chk = new LiteCheck(get());
+            var chk = new SlimCheck(get());
             
             // Immediate binding: Update Draft on Change
             chk.CheckedChanged += (s, e) => set(chk.Checked);
             page.RegisterRefresh(() => chk.Checked = get());
             
-            group.AddItem(new LiteSettingsItem(LanguageManager.T(titleKey), chk));
+            group.AddItem(new SlimSettingsItem(LanguageManager.T(titleKey), chk));
             return chk;
         }
 
         /// <summary>
         /// Adds an integer input
         /// </summary>
-        public static LiteNumberInput AddInt(this LiteSettingsGroup group, SettingsPageBase page, string titleKey, string unit, Func<int> get, Action<int> set, int width = 60, Color? color = null)
+        public static SlimNumberInput AddInt(this SlimSettingsGroup group, SettingsPageBase page, string titleKey, string unit, Func<int> get, Action<int> set, int width = 60, Color? color = null)
         {
-            var input = new LiteNumberInput(get().ToString(), unit, "", width, color);
+            var input = new SlimNumberInput(get().ToString(), unit, "", width, color);
             input.Padding = UIUtils.S(new Padding(0, 5, 0, 1)); // Fix vertical alignment
 
             // Immediate Binding: Update Model on TextChange
-            input.Inner.TextChanged += (s, e) => {
-                if (int.TryParse(input.Inner.Text, out int val))
-                    set(val);
+            var (minimum, maximum) = titleKey switch
+            {
+                "Menu.AlertThreshold" => (30, 125),
+                "Menu.TaskbarOffset" => (-8192, 8192),
+                "Menu.TaskbarVerticalPadding" => (0, 32),
+                _ => (0, 128)
             };
-
+            input.Inner.TextChanged += (_, _) =>
+            {
+                bool valid = int.TryParse(input.Inner.Text, out int val) && val >= minimum && val <= maximum;
+                input.Inner.ForeColor = valid ? color ?? UIColors.TextMain : UIColors.TextCrit;
+                if (valid) set(val);
+            };
+            input.Inner.Leave += (_, _) => input.Inner.Text = get().ToString();
             page.RegisterRefresh(() => input.Inner.Text = get().ToString());
             
-            group.AddItem(new LiteSettingsItem(LanguageManager.T(titleKey), input));
+            group.AddItem(new SlimSettingsItem(LanguageManager.T(titleKey), input));
             return input;
         }
 
         /// <summary>
         /// Adds a double/float input
         /// </summary>
-        public static LiteNumberInput AddDouble(this LiteSettingsGroup group, SettingsPageBase page, string titleKey, string unit, Func<double> get, Action<double> set, int width = 70)
+        public static SlimNumberInput AddDouble(this SlimSettingsGroup group, SettingsPageBase page, string titleKey, string unit, Func<double> get, Action<double> set, int width = 70)
         {
-            var input = new LiteNumberInput(get().ToString(), unit, "", width);
+            var input = new SlimNumberInput(get().ToString(), unit, "", width);
             input.Padding = UIUtils.S(new Padding(0, 5, 0, 1));
 
             // Immediate binding
-            input.Inner.TextChanged += (s, e) => {
-                if (LiteNumberInput.TryNumber(input.Inner.Text, out double val))
-                    set(val);
+            input.Inner.TextChanged += (_, _) =>
+            {
+                bool valid = SlimNumberInput.TryNumber(input.Inner.Text, out double val) && val is >= 6 and <= 40;
+                input.Inner.ForeColor = valid ? UIColors.TextMain : UIColors.TextCrit;
+                if (valid) set(val);
             };
+            input.Inner.Leave += (_, _) => input.Inner.Text = get().ToString();
             page.RegisterRefresh(() => input.Inner.Text = get().ToString());
             
-            group.AddItem(new LiteSettingsItem(LanguageManager.T(titleKey), input));
+            group.AddItem(new SlimSettingsItem(LanguageManager.T(titleKey), input));
             return input;
         }
 
         /// <summary>
         /// Adds a color picker
         /// </summary>
-        public static LiteColorInput AddColor(this LiteSettingsGroup group, SettingsPageBase page, string titleKey, Func<string> get, Action<string> set)
+        public static SlimColorInput AddColor(this SlimSettingsGroup group, SettingsPageBase page, string titleKey, Func<string> get, Action<string> set)
         {
-            var input = new LiteColorInput(get());
+            var input = new SlimColorInput(get());
             input.Input.Padding = UIUtils.S(new Padding(0, 5, 0, 1));
 
             // Immediate binding
@@ -90,7 +102,7 @@ namespace SlimMonitor.src.UI.SettingsPage
             input.Input.Inner.Leave += (_, _) => input.HexValue = get();
             page.RegisterRefresh(() => input.HexValue = get());
             
-            group.AddItem(new LiteSettingsItem(LanguageManager.T(titleKey), input));
+            group.AddItem(new SlimSettingsItem(LanguageManager.T(titleKey), input));
             return input;
         }
 
@@ -101,9 +113,9 @@ namespace SlimMonitor.src.UI.SettingsPage
         /// <summary>
         /// Adds a ComboBox for a list of strings
         /// </summary>
-        public static LiteComboBox AddCombo(this LiteSettingsGroup group, SettingsPageBase page, string titleKey, IEnumerable<string> items, Func<string> get, Action<string> set)
+        public static SlimComboBox AddCombo(this SlimSettingsGroup group, SettingsPageBase page, string titleKey, IEnumerable<string> items, Func<string> get, Action<string> set)
         {
-            var cmb = new LiteComboBox();
+            var cmb = new SlimComboBox();
             foreach (var i in items) cmb.Items.Add(i);
             
             // Initial selection
@@ -124,16 +136,16 @@ namespace SlimMonitor.src.UI.SettingsPage
             // Auto-width logic
             AttachAutoWidth(cmb);
 
-            group.AddItem(new LiteSettingsItem(LanguageManager.T(titleKey), cmb));
+            group.AddItem(new SlimSettingsItem(LanguageManager.T(titleKey), cmb));
             return cmb;
         }
 
         /// <summary>
         /// Adds a ComboBox for an index-based selection
         /// </summary>
-        public static LiteComboBox AddComboIndex(this LiteSettingsGroup group, SettingsPageBase page, string titleKey, IEnumerable<string> items, Func<int> get, Action<int> set)
+        public static SlimComboBox AddComboIndex(this SlimSettingsGroup group, SettingsPageBase page, string titleKey, IEnumerable<string> items, Func<int> get, Action<int> set)
         {
-            var cmb = new LiteComboBox();
+            var cmb = new SlimComboBox();
             foreach (var i in items) cmb.Items.Add(i);
 
             int idx = get();
@@ -153,16 +165,16 @@ namespace SlimMonitor.src.UI.SettingsPage
             });
             AttachAutoWidth(cmb);
 
-            group.AddItem(new LiteSettingsItem(LanguageManager.T(titleKey), cmb));
+            group.AddItem(new SlimSettingsItem(LanguageManager.T(titleKey), cmb));
             return cmb;
         }
 
         /// <summary>
         /// Adds a ComboBox for dynamic key-value pairs
         /// </summary>
-        public static LiteComboBox AddComboPair(this LiteSettingsGroup group, SettingsPageBase page, string title, IEnumerable<(string Label, string Value)> options, Func<string> get, Action<string> set)
+        public static SlimComboBox AddComboPair(this SlimSettingsGroup group, SettingsPageBase page, string title, IEnumerable<(string Label, string Value)> options, Func<string> get, Action<string> set)
         {
-            var cmb = new LiteComboBox();
+            var cmb = new SlimComboBox();
             foreach (var opt in options) cmb.AddItem(opt.Label, opt.Value);
             cmb.SelectValue(get());
             // Immediate binding
@@ -170,11 +182,11 @@ namespace SlimMonitor.src.UI.SettingsPage
             page.RegisterRefresh(() => cmb.SelectValue(get()));
             AttachAutoWidth(cmb);
 
-            group.AddItem(new LiteSettingsItem(title, cmb));
+            group.AddItem(new SlimSettingsItem(title, cmb));
             return cmb;
         }
 
-        private static void AttachAutoWidth(LiteComboBox cmb)
+        private static void AttachAutoWidth(SlimComboBox cmb)
         {
             cmb.Inner.DropDown += (s, e) =>
             {
@@ -199,9 +211,9 @@ namespace SlimMonitor.src.UI.SettingsPage
         /// <summary>
         /// Adds a specialized Action Row (Label + Control on Right)
         /// </summary>
-        public static LiteActionRow AddAction(this LiteSettingsGroup group, string title, Control rightControl)
+        public static SlimActionRow AddAction(this SlimSettingsGroup group, string title, Control rightControl)
         {
-            var row = new LiteActionRow(title, rightControl);
+            var row = new SlimActionRow(title, rightControl);
             group.AddFullItem(row);
             return row;
         }
@@ -209,18 +221,18 @@ namespace SlimMonitor.src.UI.SettingsPage
         /// <summary>
         /// Shortcut for Action Row with a Link
         /// </summary>
-        public static LiteActionRow AddLink(this LiteSettingsGroup group, string title, string linkText, Action onClick)
+        public static SlimActionRow AddLink(this SlimSettingsGroup group, string title, string linkText, Action onClick)
         {
-            var link = new LiteLink(linkText, onClick);
+            var link = new SlimLink(linkText, onClick);
             return group.AddAction(title, link);
         }
 
         /// <summary>
         /// Adds a Threshold Row (Warn -> Crit)
         /// </summary>
-        public static LiteThresholdRow AddThreshold(this LiteSettingsGroup group, SettingsPageBase page, string title, string unit, ValueRange range)
+        public static SlimThresholdRow AddThreshold(this SlimSettingsGroup group, SettingsPageBase page, string title, string unit, ValueRange range)
         {
-            var row = new LiteThresholdRow(page, title, unit, range);
+            var row = new SlimThresholdRow(page, title, unit, range);
             group.AddFullItem(row);
             return row;
         }
@@ -228,9 +240,9 @@ namespace SlimMonitor.src.UI.SettingsPage
         /// <summary>
         /// Adds a Hint/Note Row
         /// </summary>
-        public static LiteHintRow AddHint(this LiteSettingsGroup group, string text, int indent = 0)
+        public static SlimHintRow AddHint(this SlimSettingsGroup group, string text, int indent = 0)
         {
-            var row = new LiteHintRow(text, indent);
+            var row = new SlimHintRow(text, indent);
             group.AddFullItem(row);
             return row;
         }

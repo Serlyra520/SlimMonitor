@@ -1,7 +1,7 @@
 using System;
 using LibreHardwareMonitor.Hardware;
 
-namespace SlimMonitor.src.SystemServices
+namespace SlimMonitor.SystemServices
 {
     /// <summary>
     /// 传感器匹配器 (原 SensorMap.NormalizeKey)
@@ -23,7 +23,7 @@ namespace SlimMonitor.src.SystemServices
             {
                 "BAT.Percent" => Has(name, "charge") ? 2 : 1,
                 "CPU.Power" or "GPU.Power" => Has(name, "package") ? 3 : Has(name, "board") ? 2 : 1,
-                "CPU.Voltage" => Has(name, "vcore") ? 3 : Has(name, "vid") ? 1 : 2,
+                "CPU.Voltage" => Has(name, "vcore") ? 3 : 2,
                 "GPU.Temp" => Has(name, "core") ? 3 : Has(name, "hot spot") ? 2 : 1,
                 "GPU.VRAM.Used" or "GPU.VRAM.Total" when HardwareRules.ShouldUseSharedMemory(sensor.Hardware)
                     => Has(name, "shared") ? 2 : 1,
@@ -54,12 +54,13 @@ namespace SlimMonitor.src.SystemServices
                         Has(name, "tdie") || Has(name, "ccd") || Has(name, "cpu") || Has(name, "core"))
                         return "CPU.Temp";
                 }
-                if (s.SensorType == SensorType.Power && (Has(name, "package") || Has(name, "cores"))) return "CPU.Power";
+                if (s.SensorType == SensorType.Power && !Has(name, "soc") && !Has(name, "uncore") &&
+                    (Has(name, "package") || name.Equals("CPU Cores", StringComparison.OrdinalIgnoreCase))) return "CPU.Power";
                 // [New] CPU Voltage
-                if (s.SensorType == SensorType.Voltage && (Has(name, "core") || Has(name, "cpu") || Has(name, "vcore") || Has(name, "vid"))) 
+                if (s.SensorType == SensorType.Voltage && (Has(name, "core") || Has(name, "cpu") || Has(name, "vcore")))
                 {
                     // Exclude distractions
-                    if (!Has(name, "soc") && !Has(name, "gt") && !Has(name, "sa") && !Has(name, "aux")) 
+                    if (!Has(name, "vid") && !Has(name, "uncore") && !Has(name, "soc") && !Has(name, "gt") && !Has(name, "sa") && !Has(name, "aux"))
                         return "CPU.Voltage";
                 }
             }
@@ -70,7 +71,8 @@ namespace SlimMonitor.src.SystemServices
                 if (s.SensorType == SensorType.Clock && (Has(name, "core") || Has(name, "graphics") || Has(name, "shader"))) return "GPU.Clock";
                 if (s.SensorType == SensorType.Power && (Has(name, "package") || Has(name, "board") || Has(name, "ppt") || Has(name, "core") || Has(name, "gpu"))) return "GPU.Power";
                 if (s.SensorType == SensorType.Load && (Has(name, "core") || Has(name, "d3d 3d"))) return "GPU.Load";
-                if (s.SensorType == SensorType.Temperature && (Has(name, "core") || Has(name, "hot spot") || Has(name, "soc") || Has(name, "vr"))) return "GPU.Temp";
+                if (s.SensorType == SensorType.Temperature && !Has(name, "soc") && !Has(name, "vr") && !Has(name, "memory") &&
+                    (Has(name, "core") || Has(name, "hot spot") || Has(name, "hotspot") || name.Equals("GPU", StringComparison.OrdinalIgnoreCase))) return "GPU.Temp";
                 
                 // VRAM Logic (简化且准确)
                 // 1. 根据硬件规则判断是否应该优先找共享内存 (核显)

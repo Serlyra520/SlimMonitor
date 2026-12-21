@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 
 namespace SlimMonitor.ThemeEditor
 {
@@ -51,7 +51,7 @@ namespace SlimMonitor.ThemeEditor
             string path = CustomPath(name);
             string json = JsonSerializer.Serialize(theme, Options);
 
-            SafeWrite(path, json);
+            AtomicFile.Write(path, tmp => File.WriteAllText(tmp, json));
         }
 
         /// <summary>
@@ -96,18 +96,5 @@ namespace SlimMonitor.ThemeEditor
                 File.Delete(path);
         }
 
-        /// <summary>
-        /// 安全写入（避免 JSON 写坏）
-        /// </summary>
-        private static void SafeWrite(string path, string content)
-        {
-            string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            try
-            {
-                File.WriteAllText(tmp, content);
-                File.Move(tmp, path, true);
-            }
-            finally { File.Delete(tmp); }
-        }
     }
 }

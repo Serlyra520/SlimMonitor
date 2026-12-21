@@ -1,8 +1,8 @@
 using System.Net;
 using SlimMonitor;
-using SlimMonitor.src.Core;
-using SlimMonitor.src.Core.Actions;
-using SlimMonitor.src.SystemServices;
+using SlimMonitor.Core;
+using SlimMonitor.Core.Actions;
+using SlimMonitor.SystemServices;
 
 internal static class ReleaseTests
 {

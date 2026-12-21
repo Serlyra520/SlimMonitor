@@ -1,9 +1,9 @@
 using System;
 using System.Drawing;
 using System.Windows.Forms;
-using static SlimMonitor.src.UI.Helpers.NativeMethods;
+using static SlimMonitor.UI.Helpers.NativeMethods;
 
-namespace SlimMonitor.src.UI.Helpers
+namespace SlimMonitor.UI.Helpers
 {
     /// <summary>
     /// Win11 任务栏策略

@@ -1,9 +1,9 @@
 using System;
 using System.Drawing;
 using System.Windows.Forms;
-using static SlimMonitor.src.UI.Helpers.NativeMethods;
+using static SlimMonitor.UI.Helpers.NativeMethods;
 
-namespace SlimMonitor.src.UI.Helpers
+namespace SlimMonitor.UI.Helpers
 {
     /// <summary>
     /// Win10 任务栏策略
@@ -27,7 +27,7 @@ namespace SlimMonitor.src.UI.Helpers
         private bool _lastVertical = false;
 
         // 优化配置
-        private const int GAP_TOLERANCE = 1; // 容忍 1px 的误差，防止反复重绘造成的闪烁
+        private int GapTolerance => Math.Max(1, (int)Math.Round(_form.DeviceDpi / 96.0));
         public bool IsReady => IsWindow(_hReBar) && IsWindow(_hMin);
 
         public bool HasInternalLayout => true;
@@ -140,7 +140,7 @@ namespace SlimMonitor.src.UI.Helpers
             int originalRelTop = currentRelTop;
             int originalHeight = rcMin.Height;
             // [Fix 1] 增加容差判断，防止 1px 抖动导致的死循环闪烁
-            bool isSqueezed = _lastSqueezedHeight > 0 && Math.Abs(rcMin.Height - _lastSqueezedHeight) <= GAP_TOLERANCE;
+            bool isSqueezed = _lastSqueezedHeight > 0 && Math.Abs(rcMin.Height - _lastSqueezedHeight) <= GapTolerance;
 
             if (isSqueezed)
             {
@@ -200,7 +200,7 @@ namespace SlimMonitor.src.UI.Helpers
             int originalRelLeft = currentRelLeft;
             int originalWidth = rcMin.Width;
             // [Fix 1] 增加容差判断，防止 1px 抖动导致的死循环闪烁
-            bool isSqueezed = _lastSqueezedWidth > 0 && Math.Abs(rcMin.Width - _lastSqueezedWidth) <= GAP_TOLERANCE;
+            bool isSqueezed = _lastSqueezedWidth > 0 && Math.Abs(rcMin.Width - _lastSqueezedWidth) <= GapTolerance;
 
             if (isSqueezed)
             {

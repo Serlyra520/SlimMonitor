@@ -1,7 +1,7 @@
 using SlimMonitor;
-using SlimMonitor.src.Core;
-using SlimMonitor.src.UI.Helpers;
-using SlimMonitor.src.UI.Controls;
+using SlimMonitor.Core;
+using SlimMonitor.UI.Helpers;
+using SlimMonitor.UI.Controls;
 using System.Text;
 using System.Text.Json;
 

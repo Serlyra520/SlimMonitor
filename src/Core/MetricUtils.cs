@@ -1,7 +1,7 @@
 using System;
 using System.Linq;
 
-namespace SlimMonitor.src.Core
+namespace SlimMonitor.Core
 {
     public enum MetricType
     {
@@ -26,7 +26,7 @@ namespace SlimMonitor.src.Core
     public static class MetricUtils
     {
         // =========================================================
-        // 1. 全局状态 (自动缓存，3秒刷新)
+        // 1. 电源状态缓存
         // =========================================================
         private static long _lastPowerCheck = 0;// 上次刷新电源功耗时间
         private static bool _lastAc = false;// 是否接通电源
@@ -46,7 +46,7 @@ namespace SlimMonitor.src.Core
         private static (bool AcOnline, bool IsCharging) ReadPower()
         {
             long now = Environment.TickCount64;
-            if (now - _lastPowerCheck > 500) // 3000ms 自动节流
+            if (now - _lastPowerCheck > 500)
             {
                 _lastPowerCheck = now;
                 try
@@ -55,7 +55,7 @@ namespace SlimMonitor.src.Core
                     _lastAc = s.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online;
                     _lastCharging = (s.BatteryChargeStatus & System.Windows.Forms.BatteryChargeStatus.Charging) == System.Windows.Forms.BatteryChargeStatus.Charging;
                 }
-                catch { }
+                catch (Exception error) { DiagnosticsLog.Write("MetricUtils", error); }
             }
             return (_lastAc, _lastCharging);
         }
@@ -70,44 +70,26 @@ namespace SlimMonitor.src.Core
         // =========================================================
         // 2. 类型解析 (原 MetricHelper)
         // =========================================================
-        public static MetricType GetType(string key)
+        private static readonly Settings Defaults = new();
+        private static readonly Dictionary<string, MetricType> Types = new(StringComparer.OrdinalIgnoreCase)
         {
-            if (string.IsNullOrEmpty(key) || key.StartsWith("EXT.", StringComparison.Ordinal)) return MetricType.Unknown;
-            
-            if (key.Equals("FPS", StringComparison.OrdinalIgnoreCase)) return MetricType.FPS;
-            if (key.StartsWith("BAT", StringComparison.OrdinalIgnoreCase))
-            {
-                if (key.IndexOf("Percent", StringComparison.OrdinalIgnoreCase) >= 0) return MetricType.Percent;
-                if (key.IndexOf("Voltage", StringComparison.OrdinalIgnoreCase) >= 0) return MetricType.Voltage;
-                if (key.IndexOf("Current", StringComparison.OrdinalIgnoreCase) >= 0) return MetricType.Current;
-                if (key.IndexOf("Power", StringComparison.OrdinalIgnoreCase) >= 0) return MetricType.Power;
-                return MetricType.Percent;
-            }
-            if (key.IndexOf("MEM", StringComparison.OrdinalIgnoreCase) >= 0 || 
-                key.IndexOf("VRAM", StringComparison.OrdinalIgnoreCase) >= 0) return MetricType.Memory;
+            ["CPU.Load"] = MetricType.Percent, ["GPU.Load"] = MetricType.Percent, ["BAT.Percent"] = MetricType.Percent,
+            ["CPU.Temp"] = MetricType.Temperature, ["GPU.Temp"] = MetricType.Temperature,
+            ["DISK.Temp"] = MetricType.Temperature, ["MOBO.Temp"] = MetricType.Temperature,
+            ["CPU.Power"] = MetricType.Power, ["GPU.Power"] = MetricType.Power, ["BAT.Power"] = MetricType.Power,
+            ["CPU.Clock"] = MetricType.Frequency, ["GPU.Clock"] = MetricType.Frequency,
+            ["CPU.Voltage"] = MetricType.Voltage, ["BAT.Voltage"] = MetricType.Voltage, ["BAT.Current"] = MetricType.Current,
+            ["MEM.Load"] = MetricType.Memory, ["GPU.VRAM"] = MetricType.Memory, ["FPS"] = MetricType.FPS,
+            ["CPU.Fan"] = MetricType.RPM, ["CPU.Pump"] = MetricType.RPM, ["CASE.Fan"] = MetricType.RPM, ["GPU.Fan"] = MetricType.RPM,
+            ["NET.Up"] = MetricType.DataSpeed, ["NET.Down"] = MetricType.DataSpeed,
+            ["DISK.Read"] = MetricType.DataSpeed, ["DISK.Write"] = MetricType.DataSpeed,
+            ["DATA.DayUp"] = MetricType.DataSize, ["DATA.DayDown"] = MetricType.DataSize
+        };
 
-            if (key.IndexOf("LOAD", StringComparison.OrdinalIgnoreCase) >= 0) return MetricType.Percent;
-            if (key.IndexOf("TEMP", StringComparison.OrdinalIgnoreCase) >= 0) return MetricType.Temperature;
-            if (key.IndexOf("CLOCK", StringComparison.OrdinalIgnoreCase) >= 0) return MetricType.Frequency;
-            if (key.IndexOf("POWER", StringComparison.OrdinalIgnoreCase) >= 0) return MetricType.Power;
-            if (key.IndexOf("VOLTAGE", StringComparison.OrdinalIgnoreCase) >= 0) return MetricType.Voltage;
-            if (key.IndexOf("FAN", StringComparison.OrdinalIgnoreCase) >= 0 || 
-                key.IndexOf("PUMP", StringComparison.OrdinalIgnoreCase) >= 0) return MetricType.RPM;
-            if (key.StartsWith("NET", StringComparison.OrdinalIgnoreCase) || 
-                key.StartsWith("DISK", StringComparison.OrdinalIgnoreCase)) return MetricType.DataSpeed;
-            if (key.IndexOf("DATA", StringComparison.OrdinalIgnoreCase) >= 0) return MetricType.DataSize;
-            
-            return MetricType.Unknown;
-        }
+        public static MetricType GetType(string key) => string.IsNullOrEmpty(key) ? MetricType.Unknown :
+            Types.GetValueOrDefault(key, MetricType.Unknown);
 
-        // =========================================================
-        // 3. 格式化逻辑 (原 Formatter)
-        // =========================================================
-
-        /// <summary>
-        /// 获取纯数值字符串 (已处理缩放、舍入、紧凑模式)
-        /// </summary>
-        public static string GetValueStr(string key, float? value, bool compact = false, string? userFormat = null)
+        public static string GetValueStr(string key, float? value, string? userFormat = null, Settings? settings = null)
         {
             float v = value ?? 0.0f;
             var type = GetType(key);
@@ -115,12 +97,12 @@ namespace SlimMonitor.src.Core
             // 1. 内存特殊处理 (容量 vs 百分比)
             if (type == MetricType.Memory)
             {
-                 var cfg = Settings.Load();
+                 var cfg = settings ?? Defaults;
                  if (cfg.MemoryDisplayMode == 1 && !IsPercentUnitOverride(userFormat)) // 容量模式
                  {
                      double totalGB = (key.IndexOf("MEM", StringComparison.OrdinalIgnoreCase) >= 0) 
-                        ? Settings.DetectedRamTotalGB 
-                        : Settings.DetectedGpuVramTotalGB;
+                        ? (settings ?? Defaults).DetectedRamTotalGB
+                        : (settings ?? Defaults).DetectedGpuVramTotalGB;
 
                      if (totalGB > 0)
                      {
@@ -134,7 +116,7 @@ namespace SlimMonitor.src.Core
             // 2. 数据量/速度 (自动单位缩放)
             if (type == MetricType.DataSpeed || type == MetricType.DataSize)
             {
-                //return FormatDataSizeParts(v, compact ? -1 : 1).val;
+
                 return FormatDataSizeParts(v,-1 ).val;
             }
 
@@ -188,7 +170,7 @@ namespace SlimMonitor.src.Core
         /// <summary>
         /// 获取单位字符串 (处理上下文、动态单位)
         /// </summary>
-        public static string GetUnitStr(string key, float? value, UnitContext context, string? userFormat = null)
+        public static string GetUnitStr(string key, float? value, UnitContext context, string? userFormat = null, Settings? settings = null)
         {
             var type = GetType(key);
             
@@ -197,10 +179,10 @@ namespace SlimMonitor.src.Core
             // 1. 内存 (GB vs %)
             if (type == MetricType.Memory) 
             {
-                if (Settings.Load().MemoryDisplayMode != 1 || IsPercentUnitOverride(userFormat)) return "%";
+                if ((settings ?? Defaults).MemoryDisplayMode != 1 || IsPercentUnitOverride(userFormat)) return "%";
                 if (context == UnitContext.SettingsPanel || context == UnitContext.SettingsTaskbar) return "{u}";
 
-                double totalGB = (key.IndexOf("MEM", StringComparison.OrdinalIgnoreCase) >= 0) ? Settings.DetectedRamTotalGB : Settings.DetectedGpuVramTotalGB;
+                double totalGB = (key.IndexOf("MEM", StringComparison.OrdinalIgnoreCase) >= 0) ? (settings ?? Defaults).DetectedRamTotalGB : (settings ?? Defaults).DetectedGpuVramTotalGB;
                 
                 return (totalGB > 0 && value.HasValue) 
                     ? ScaleBytes((value.Value / 100.0) * totalGB * 1073741824.0).unit
@@ -256,7 +238,7 @@ namespace SlimMonitor.src.Core
         public static string GetSampleValueStr(string key)
         {
             var type = GetType(key);
-            //if (type == MetricType.Memory && Settings.Load().MemoryDisplayMode == 1) return "99.9";
+            //if (type == MetricType.Memory && (settings ?? Defaults).MemoryDisplayMode == 1) return "99.9";
             
             return type switch
             {
@@ -271,8 +253,7 @@ namespace SlimMonitor.src.Core
 
         public static string GetDisplayUnit(string key, string calculatedUnit, string? userFormat)
         {
-            if (userFormat == null) return calculatedUnit;
-            if (string.IsNullOrWhiteSpace(userFormat)) return "";
+            if (string.IsNullOrWhiteSpace(userFormat)) return calculatedUnit;
             if (calculatedUnit == "%" && userFormat.Contains('%')) calculatedUnit = "";
             return userFormat.Replace("{u}", calculatedUnit, StringComparison.OrdinalIgnoreCase);
         }
@@ -295,7 +276,7 @@ namespace SlimMonitor.src.Core
             // 逐级放大单位，直到数值小于 1000 或到达最大单位
             // [Optimize] 使用 1000 而不是 1024 作为阈值，避免出现 "1023 KB" 这种较长的字符串，提前转换为 "0.99 MB"
             int order = 0;
-            while (len >= 1000 && order < _dataSizes.Length - 1)
+            while (Math.Abs(len) >= 1000 && order < _dataSizes.Length - 1)
             {
                 order++;
                 len /= 1024.0;
@@ -316,7 +297,7 @@ namespace SlimMonitor.src.Core
         // =========================================================
         // 4. 评估逻辑 (原 MetricEvaluator)
         // =========================================================
-        public static int GetState(string key, double value)
+        public static int GetState(string key, double value, Settings? settings = null)
         {
             if (double.IsNaN(value)) return STATE_SAFE;
             if (key.StartsWith("BAT", StringComparison.OrdinalIgnoreCase) && value < 0) return STATE_SAFE;
@@ -331,7 +312,7 @@ namespace SlimMonitor.src.Core
             if (type is MetricType.Frequency or MetricType.Power or MetricType.RPM or MetricType.FPS or MetricType.Voltage or MetricType.Current)
             {
                  // [Refactor] Use GetAdaptivePercentage directly since we are already inside the adaptive type check block
-                 checkValue = GetAdaptivePercentage(key, value) * 100.0;
+                 checkValue = GetAdaptivePercentage(key, value, settings) * 100.0;
 
                  if (checkValue >= 90) return STATE_CRIT;
                  if (checkValue >= 80) return STATE_WARN;
@@ -342,7 +323,7 @@ namespace SlimMonitor.src.Core
                 checkValue = value / 1048576.0; // To MB
             }
 
-            var (warn, crit) = GetThresholds(key);
+            var (warn, crit) = GetThresholds(key, settings);
 
             // 电池低电量反向判断
             if (key.Equals("BAT.Percent", StringComparison.OrdinalIgnoreCase))
@@ -358,16 +339,16 @@ namespace SlimMonitor.src.Core
             return STATE_SAFE;
         }
 
-        public static (double warn, double crit) GetThresholds(string key)
+        public static (double warn, double crit) GetThresholds(string key, Settings? settings = null)
         {
-            var cfg = Settings.Load();
+            var cfg = settings ?? Defaults;
             var th = cfg.Thresholds;
             var type = GetType(key);
 
             return type switch
             {
                 MetricType.Temperature => (th.Temp.Warn, th.Temp.Crit),
-                MetricType.DataSpeed => key.StartsWith("NET") 
+                MetricType.DataSpeed => key.StartsWith("NET.", StringComparison.OrdinalIgnoreCase)
                     ? (key.IndexOf("UP", StringComparison.OrdinalIgnoreCase) >= 0 ? (th.NetUpMB.Warn, th.NetUpMB.Crit) : (th.NetDownMB.Warn, th.NetDownMB.Crit))
                     : (th.DiskIOMB.Warn, th.DiskIOMB.Crit),
                 MetricType.DataSize => (key.IndexOf("UP", StringComparison.OrdinalIgnoreCase) >= 0 ? (th.DataUpMB.Warn, th.DataUpMB.Crit) : (th.DataDownMB.Warn, th.DataDownMB.Crit)),
@@ -380,19 +361,19 @@ namespace SlimMonitor.src.Core
         /// 计算进度条显示值 (0.0 - 1.0)
         /// 包含自适应最大值逻辑和最小视觉宽度修正 (5%)
         /// </summary>
-        public static double GetProgressValue(string key, double value)
+        public static double GetProgressValue(string key, double value, Settings? settings = null)
         {
             // 1. 获取基础百分比 (自适应或归一化)
             // [Refactor] Inlined GetUnifiedPercent logic
             var type = GetType(key);
             if (!double.IsFinite(value) || value == 0) return 0;
             if (type is MetricType.DataSpeed or MetricType.DataSize)
-                return Math.Clamp(value / (Math.Max(0.001, GetThresholds(key).crit) * 1048576d), 0, 1);
-            if (type == MetricType.Temperature) return Math.Clamp(value / Math.Max(1, GetThresholds(key).crit), 0, 1);
+                return Math.Clamp(value / (Math.Max(0.001, GetThresholds(key, settings).crit) * 1048576d), 0, 1);
+            if (type == MetricType.Temperature) return Math.Clamp(value / Math.Max(1, GetThresholds(key, settings).crit), 0, 1);
             double rawPct;
             
             if (type is MetricType.Frequency or MetricType.Power or MetricType.RPM or MetricType.FPS or MetricType.Voltage or MetricType.Current)
-                rawPct = GetAdaptivePercentage(key, value);
+                rawPct = GetAdaptivePercentage(key, value, settings);
             else
                 rawPct = value / 100.0;
 
@@ -404,19 +385,10 @@ namespace SlimMonitor.src.Core
             return Math.Max(0.05, Math.Min(1.0, rawPct));
         }
 
-        public static double GetAdaptivePercentage(string key, double val)
+        public static double GetAdaptivePercentage(string key, double val, Settings? settings = null)
         {
-            var cfg = Settings.Load();
-            float max = key switch
-            {
-                "FPS" => cfg.RecordedMaxFps,
-                "CPU.Voltage" => 1.6f,
-                "BAT.Power" => 100f,
-                "BAT.Voltage" => 20f,
-                "BAT.Current" => 5f,
-                _ => HardwareCalibration.Limit(cfg, key)
-            };
-
+            var cfg = settings ?? Defaults;
+            float max = key == "FPS" ? cfg.RecordedMaxFps : HardwareCalibration.Limit(cfg, key);
             if (max < 1) max = 1;
             double pct = val / max;
             return pct > 1.0 ? 1.0 : pct;

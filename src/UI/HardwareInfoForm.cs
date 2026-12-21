@@ -4,29 +4,28 @@ using System.Linq;
 using System.Windows.Forms;
 using LibreHardwareMonitor.Hardware;
 using SlimMonitor;
-using SlimMonitor.src.SystemServices;
-using SlimMonitor.src.Core;
-using SlimMonitor.src.UI.Controls;
+using SlimMonitor.SystemServices;
+using SlimMonitor.Core;
+using SlimMonitor.UI.Controls;
 
-namespace SlimMonitor.src.UI
+namespace SlimMonitor.UI
 {
     public class HardwareInfoForm : Form
     {
         private readonly System.Windows.Forms.Timer _searchTimer = new() { Interval = 180 };
         private readonly HashSet<string> _expanded = new();
         private bool _waiting, _filtering;
-        private LiteTreeView _tree;
+        private SlimTreeView _tree;
         private System.Windows.Forms.Timer _refreshTimer;
         private Panel _headerPanel;
          private TextBox _searchInput;
         
-        private Settings _settings = Settings.Load();
+
         
-        private string T(string en, string zh) => _settings.Language.ToLower().StartsWith("zh") ? zh : en; 
 
         public HardwareInfoForm()
         {
-            this.Text = T("SlimMonitor - Hardware Info", "SlimMonitor - 系统硬件详情");
+            this.Text = LanguageManager.T("Details.Title");
             this.Size = new Size(UIUtils.S(600), UIUtils.S(620)); // 稍微加宽一点
             this.StartPosition = FormStartPosition.CenterScreen;
             this.BackColor = Color.White;
@@ -37,12 +36,18 @@ namespace SlimMonitor.src.UI
             _searchInput = new TextBox { 
                 Dock = DockStyle.Fill, 
                 BorderStyle = BorderStyle.None, BackColor = UIColors.MainBg, ForeColor = UIColors.TextMain,
-                Font = new Font("Microsoft YaHei UI", 9f), 
-                PlaceholderText = T("Search sensor name...", "搜索传感器名称...") 
+                Font = UIFonts.Regular(9),
+                PlaceholderText = LanguageManager.T("Details.SearchSensorName")
             };
             _searchInput.TextChanged += (_, _) => { _searchTimer.Stop(); _searchTimer.Start(); };
             _searchTimer.Tick += (_, _) => { _searchTimer.Stop(); RebuildTree(_searchInput.Text.Trim()); };
-            DpiChanged += (_, _) => { UIUtils.ScaleFactor = DeviceDpi / 96f; _headerPanel?.Invalidate(); };
+            DpiChanged += (_, e) =>
+            {
+                UIUtils.ScaleFactor = e.DeviceDpiNew / 96f;
+                pnlToolbar.Height = UIUtils.S(60);
+                if (_tree != null) _tree.ItemHeight = UIUtils.S(32);
+                if (_headerPanel != null) { _headerPanel.Height = UIUtils.S(36); _headerPanel.Invalidate(); }
+            };
             pnlToolbar.Controls.Add(_searchInput);
 
             // 表头
@@ -51,18 +56,18 @@ namespace SlimMonitor.src.UI
             _headerPanel.Resize += (s, e) => _headerPanel.Invalidate();
 
             // --- 这里的菜单定义代码需要完全替换 ---
-            _tree = new LiteTreeView { Dock = DockStyle.Fill };
+            _tree = new SlimTreeView { Dock = DockStyle.Fill };
             
             var cms = new ContextMenuStrip();
             
             // 1. 定义菜单项 (保留引用以便后续控制显示)
-            var itemCopyName = cms.Items.Add(T("Copy Name", "复制名称"), null, (s, e) => CopyInfo("Name"));
-            var itemCopyId = cms.Items.Add(T("Copy ID", "复制传感器ID"), null, (s, e) => CopyInfo("ID"));
-            var itemCopyVal = cms.Items.Add(T("Copy Value", "复制数值"), null, (s, e) => CopyInfo("Value"));
+            var itemCopyName = cms.Items.Add(LanguageManager.T("Details.CopyName"), null, (s, e) => CopyInfo("Name"));
+            var itemCopyId = cms.Items.Add(LanguageManager.T("Details.CopyID"), null, (s, e) => CopyInfo("ID"));
+            var itemCopyVal = cms.Items.Add(LanguageManager.T("Details.CopyValue"), null, (s, e) => CopyInfo("Value"));
             
             cms.Items.Add(new ToolStripSeparator());
-            cms.Items.Add(T("Expand All", "全部展开"), null, (s, e) => _tree.ExpandAll());
-            cms.Items.Add(T("Collapse All", "全部折叠"), null, (s, e) => _tree.CollapseAll());
+            cms.Items.Add(LanguageManager.T("Details.ExpandAll"), null, (s, e) => _tree.ExpandAll());
+            cms.Items.Add(LanguageManager.T("Details.CollapseAll"), null, (s, e) => _tree.CollapseAll());
 
             // 2. ★★★ 新增：Opening 事件，根据选中节点的类型动态显示/隐藏菜单项 ★★★
             cms.Opening += (s, e) => 
@@ -125,7 +130,7 @@ namespace SlimMonitor.src.UI
 
             var font = UIFonts.Bold(9);
             
-            // --- 坐标计算 (从右向左推，基准必须与 LiteTreeView 完全一致) ---
+            // --- 坐标计算 (从右向左推，基准必须与 SlimTreeView 完全一致) ---
             // 布局逻辑: [窗口右边] - [右边距] - [图标占位] - [间距] - [Max列] - [间距] - [Value列]
             
             int rightMargin = UIUtils.S(_tree.RightMargin);
@@ -145,17 +150,17 @@ namespace SlimMonitor.src.UI
             // 2. 绘制 "Sensor" (左侧)
             // 使用 Rectangle 而不是 Point，并垂直居中，防止位置跑偏
             Rectangle titleRect = new Rectangle(UIUtils.S(30), 0, Math.Max(1, xValueLeft - UIUtils.S(40)), _headerPanel.Height);
-            TextRenderer.DrawText(g, " " + T("Sensor", "传感器"), font, titleRect, UIColors.TextSub,
+            TextRenderer.DrawText(g, " " + LanguageManager.T("Details.Sensor"), font, titleRect, UIColors.TextSub,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
 
             // 3. 绘制 "Max"
             Rectangle maxRect = new Rectangle(xMaxLeft, 0, colMaxW, _headerPanel.Height);
-            TextRenderer.DrawText(g, T("Max", "峰值"), font, maxRect, Color.FromArgb(80, 80, 80),
+            TextRenderer.DrawText(g, LanguageManager.T("Details.Max"), font, maxRect, Color.FromArgb(80, 80, 80),
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.SingleLine);
 
             // 4. 绘制 "Value"
             Rectangle valRect = new Rectangle(xValueLeft, 0, colValW, _headerPanel.Height);
-            TextRenderer.DrawText(g, T("Value", "数值"), font, valRect, Color.FromArgb(80, 80, 80), 
+            TextRenderer.DrawText(g, LanguageManager.T("Details.Value"), font, valRect, Color.FromArgb(80, 80, 80),
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.SingleLine);
             
         }
@@ -180,10 +185,11 @@ namespace SlimMonitor.src.UI
                     _expanded.Clear();
                     foreach (var n in All(_tree.Nodes)) if (n.IsExpanded) _expanded.Add(n.FullPath);
                 }
+                _tree.ResetReadings();
                 _tree.Nodes.Clear();
                 var hardware = monitor.ComputerInstance.Hardware;
                 _waiting = hardware.Count == 0;
-                if (_waiting) { _tree.Nodes.Add(T("Initializing...", "初始化中…")); return; }
+                if (_waiting) { _tree.Nodes.Add(LanguageManager.T("Details.Initializing")); return; }
                 bool searching = filter.Length != 0;
                 bool first = !searching && !_filtering;
                 foreach (var hw in hardware)
@@ -302,37 +308,37 @@ namespace SlimMonitor.src.UI
         private string GetHardwareTypeString(HardwareType type)
         {
             switch (type) {
-                case HardwareType.Cpu: return T("CPU", "处理器");
+                case HardwareType.Cpu: return LanguageManager.T("Details.CPU");
                 case HardwareType.GpuNvidia:
                 case HardwareType.GpuAmd:
-                case HardwareType.GpuIntel: return T("GPU", "显卡");
-                case HardwareType.Memory: return T("Memory", "内存");
-                case HardwareType.Motherboard: return T("Motherboard", "主板");
-                case HardwareType.Storage: return T("Storage", "硬盘");
-                case HardwareType.Network: return T("Network", "网卡");
-                case HardwareType.SuperIO: return T("SuperIO", "IO芯片");
+                case HardwareType.GpuIntel: return LanguageManager.T("Details.GPU");
+                case HardwareType.Memory: return LanguageManager.T("Details.Memory");
+                case HardwareType.Motherboard: return LanguageManager.T("Details.Motherboard");
+                case HardwareType.Storage: return LanguageManager.T("Details.Storage");
+                case HardwareType.Network: return LanguageManager.T("Details.Network");
+                case HardwareType.SuperIO: return LanguageManager.T("Details.SuperIO");
                 // 可选：如果遇到水冷控制器等
-                case HardwareType.Cooler: return T("Cooler", "散热器");
+                case HardwareType.Cooler: return LanguageManager.T("Details.Cooler");
                 default: return $"{type}";
             }
         }
         private string GetSensorTypeString(SensorType type)
         {
             switch (type) {
-                case SensorType.Temperature: return T("Temperature", "温度");
-                case SensorType.Load: return T("Load", "负载");
-                case SensorType.Fan: return T("Fan", "风扇");
-                case SensorType.Power: return T("Power", "功耗");
-                case SensorType.Clock: return T("Clock", "频率");
-                case SensorType.Control: return T("Control", "控制");
-                case SensorType.Voltage: return T("Voltage", "电压");
-                case SensorType.Data: return T("Data", "数据");
-                case SensorType.SmallData: return T("SmallData", "小型数据");
-                case SensorType.Throughput: return T("Throughput", "吞吐量");
+                case SensorType.Temperature: return LanguageManager.T("Details.Temperature");
+                case SensorType.Load: return LanguageManager.T("Details.Load");
+                case SensorType.Fan: return LanguageManager.T("Details.Fan");
+                case SensorType.Power: return LanguageManager.T("Details.Power");
+                case SensorType.Clock: return LanguageManager.T("Details.Clock");
+                case SensorType.Control: return LanguageManager.T("Details.Control");
+                case SensorType.Voltage: return LanguageManager.T("Details.Voltage");
+                case SensorType.Data: return LanguageManager.T("Details.Data");
+                case SensorType.SmallData: return LanguageManager.T("Details.SmallData");
+                case SensorType.Throughput: return LanguageManager.T("Details.Throughput");
                 // ★★★ 新增以下三项 ★★★
-                case SensorType.Level: return T("Level", "剩余/寿命"); // 用于 SSD 寿命或油箱液位
-                case SensorType.Factor: return T("Factor", "系数");      // 用于写入放大系数等
-                case SensorType.Timing: return T("Timing", "时序");
+                case SensorType.Level: return LanguageManager.T("Details.Level"); // 用于 SSD 寿命或油箱液位
+                case SensorType.Factor: return LanguageManager.T("Details.Factor");      // 用于写入放大系数等
+                case SensorType.Timing: return LanguageManager.T("Details.Timing");
                 default: return $"{type}";
             }
         }

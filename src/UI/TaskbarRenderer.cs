@@ -1,4 +1,4 @@
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 using System.Drawing.Text;
 
 namespace SlimMonitor
@@ -8,14 +8,14 @@ namespace SlimMonitor
     /// </summary>
     public sealed class TaskbarRenderer : IDisposable
     {
-        //private static readonly Settings _settings = Settings.Load();
+
         
         // 字体缓存 - 直接初始化，避免每次渲染都创建字体
         private Font? _cachedFont = null;
 
         // 浅色主题
         private static readonly Color LABEL_LIGHT = Color.FromArgb(20, 20, 20);
-        private static readonly Color SAFE_LIGHT = src.UI.Controls.UIColors.Primary;
+        private static readonly Color SAFE_LIGHT = SlimMonitor.UI.Controls.UIColors.Primary;
         private static readonly Color WARN_LIGHT = Color.FromArgb(0xB5, 0x75, 0x00);
         private static readonly Color CRIT_LIGHT = Color.FromArgb(0xC0, 0x30, 0x30);
 
@@ -66,13 +66,7 @@ namespace SlimMonitor
 
         public void Render(Graphics g, List<Column> cols, bool light, Theme? palette = null)
         {
-            // [防空策略] 万一还没人调用 ReloadStyle，就自己兜底初始化一次
-            if (_cachedFont == null)
-            {
-                // 兜底：读磁盘配置（仅第一次）
-                ReloadStyle(Settings.Load());
-            }
-            
+            if (_cachedFont == null) return;
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
             g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
@@ -99,21 +93,9 @@ namespace SlimMonitor
 
         private void DrawItem(Graphics g, MetricItem item, Rectangle rc, bool light, Theme? palette)
         {
-            // ★★★ 优化：直接使用缓存的 ShortLabel，避免每帧生成 Key 和查询字典 ★★★
             string label = item.ShortLabel;
-
-            // ★★★ 修复：如果 ShortLabel 被显式设为空格或空，则视为隐藏标签 ★★★
-            // 适用于 IP/Dashboard 文本，直接绘制 Value (左对齐)
-            bool hideLabel = (string.IsNullOrEmpty(label) || label == " ");
-
-            // 如果不是隐藏，且为空，则回退到 Label 或 Key
-            if (!hideLabel)
-            {
-                if (string.IsNullOrEmpty(label)) label = item.Label;
-                if (string.IsNullOrEmpty(label)) label = item.Key;
-            }
-
-            string value = item.GetFormattedText(true);
+            var display = item.Format(true);
+            string value = display.Text;
 
             // 直接使用缓存的字体，不再 new Font
             Font font = _cachedFont!;
@@ -124,23 +106,23 @@ namespace SlimMonitor
             if (palette != null)
             {
                 labelColor = ThemeManager.ParseColor(palette.Color.TextPrimary);
-                valueColor = item.GetTextColor(palette);
+                valueColor = display.TextColor(palette);
             }
             else if (_useCustom)
             {
                 // 自定义模式：忽略系统明暗，强制使用自定义色
                 labelColor = _cLabel;
-                valueColor = GetCustomStateColor(item.CachedColorState);
+                valueColor = GetCustomStateColor(display.State);
             }
             else
             {
                 // 原有模式
                 labelColor = light ? LABEL_LIGHT : LABEL_DARK;
-                valueColor = GetStateColor(item.CachedColorState, light);
+                valueColor = GetStateColor(display.State, light);
             }
 
             // ★★★ 修复：如果开启了隐藏标签 (如 IP/Dashboard)，则仅绘制 Value (左对齐) ★★★
-            HorizontalRenderer.DrawPair(g, rc, hideLabel ? "" : label, value, font, font, labelColor, valueColor);
+            HorizontalRenderer.DrawPair(g, rc, label, value, font, font, labelColor, valueColor);
         }
 
         // [新增] 辅助：根据状态快速获取颜色 (替代原来的 PickColor)

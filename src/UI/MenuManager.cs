@@ -1,9 +1,9 @@
-using SlimMonitor.src.Core;
-using SlimMonitor.src.Core.Actions;
-using SlimMonitor.src.SystemServices;
-using SlimMonitor.src.UI;
-using SlimMonitor.src.UI.Controls;
-using SlimMonitor.src.UI.Helpers;
+using SlimMonitor.Core;
+using SlimMonitor.Core.Actions;
+using SlimMonitor.SystemServices;
+using SlimMonitor.UI;
+using SlimMonitor.UI.Controls;
+using SlimMonitor.UI.Helpers;
 
 namespace SlimMonitor;
 

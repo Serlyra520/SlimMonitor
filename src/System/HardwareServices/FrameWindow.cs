@@ -1,4 +1,4 @@
-namespace SlimMonitor.src.SystemServices;
+namespace SlimMonitor.SystemServices;
 
 internal sealed class FrameWindow
 {

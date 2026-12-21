@@ -1,6 +1,6 @@
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 
-namespace SlimMonitor.src.UI.Helpers;
+namespace SlimMonitor.UI.Helpers;
 
 public sealed class TaskbarTooltipHelper : IDisposable
 {
@@ -9,7 +9,7 @@ public sealed class TaskbarTooltipHelper : IDisposable
     private readonly UIController _ui;
     private readonly TaskbarBizHelper _appearance;
     private readonly System.Windows.Forms.Timer _poll = new() { Interval = 120 };
-    private LiteTooltipForm? _tip;
+    private SlimTooltipForm? _tip;
     private long _entered;
 
     public TaskbarTooltipHelper(Form targetForm, Settings cfg, UIController ui, TaskbarBizHelper appearance)
@@ -57,7 +57,7 @@ public sealed class TaskbarTooltipHelper : IDisposable
                 width = Math.Max(width, TextRenderer.MeasureText(item.Label + "   " + item.GetFormattedText(true), font).Width + (int)(32 * scale));
         var rect = _targetForm.RectangleToScreen(_targetForm.ClientRectangle);
         width = Math.Min(width, Screen.FromRectangle(rect).WorkingArea.Width / 2);
-        _tip ??= new LiteTooltipForm();
+        _tip ??= new SlimTooltipForm();
         _tip.SetData(groups, theme, _appearance.TooltipOpacity, width, scale, _cfg.GetStyle().Bold);
         _tip.UpdatePosition(rect, Cursor.Position);
         if (!_tip.Visible) _tip.Show();

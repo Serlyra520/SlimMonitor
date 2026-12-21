@@ -1,5 +1,5 @@
-using SlimMonitor.src.Core;
-using SlimMonitor.src.UI.Controls;
+using SlimMonitor.Core;
+using SlimMonitor.UI.Controls;
 
 namespace SlimMonitor.ThemeEditor;
 
@@ -11,6 +11,7 @@ internal sealed class ThemePreviewControl : Panel
     private readonly Panel _display = new BufferedPanel();
     private Theme? _theme;
     private bool _canvas;
+    private List<Column> _strip = [];
 
     public ThemePreviewControl(Settings cfg)
     {
@@ -20,7 +21,7 @@ internal sealed class ThemePreviewControl : Panel
         _groups = cfg.MonitorItems.Where(i => i.VisibleInPanel).OrderBy(i => i.SortIndex)
             .GroupBy(i => i.UIGroup).Select(group => new GroupLayoutInfo(group.Key,
                 group.Select(i => _samples[i.Key]).ToList())
-                { Label = cfg.GroupAliases.GetValueOrDefault(group.Key, LanguageManager.T("Groups." + group.Key)) }).ToList();
+                { HideTitle = cfg.HiddenGroupTitles.Contains(group.Key), Label = cfg.GroupAliases.GetValueOrDefault(group.Key, LanguageManager.T("Groups." + group.Key)) }).ToList();
         BackColor = UIColors.NavHover;
         AutoScroll = true;
         Controls.Add(_display);
@@ -28,6 +29,7 @@ internal sealed class ThemePreviewControl : Panel
         {
             if (_theme == null) return;
             if (_canvas) CanvasRenderer.Draw(e.Graphics, _cfg.Canvas, _theme, _theme.Layout.LayoutScale, _samples);
+            else if (_cfg.AutoHorizontal) HorizontalRenderer.Render(e.Graphics, _theme, _strip, _display.Width);
             else UIRenderer.Render(e.Graphics, _groups, _theme);
         };
         Resize += (_, _) => CenterPreview();
@@ -46,7 +48,7 @@ internal sealed class ThemePreviewControl : Panel
                 MetricType.Power => item.Key == "GPU.Power" ? 168 : 46, MetricType.Voltage => item.Key == "CPU.Voltage" ? 1.16f : 12.4f,
                 MetricType.Current => 2.4f, MetricType.DataSize => 1342177280f, _ => item.Key == "GPU.Load" ? 28 : 42
             };
-            var metric = new MetricItem { Key = item.Key, Label = item.DefaultLabel,
+            var metric = new MetricItem(cfg) { Key = item.Key, Label = item.DefaultLabel,
                 BoundConfig = item, Value = value, DisplayValue = value };
             if (item.Key.StartsWith("DASH.")) metric.TextValue = item.Key switch
             {
@@ -63,12 +65,19 @@ internal sealed class ThemePreviewControl : Panel
         _theme?.DisposeFonts();
         _theme = new Theme { Font = source.Font, Layout = source.Layout.Copy(), Color = source.Color };
         float dpi = DeviceDpi / 96f;
-        var sizing = src.UI.Helpers.AdaptiveAppearance.Sizing(_cfg, Screen.FromControl(this).WorkingArea, dpi);
+        var sizing = SlimMonitor.UI.Helpers.AdaptiveAppearance.Sizing(_cfg, Screen.FromControl(this).WorkingArea, dpi);
         _theme.Scale(dpi, sizing.Scale, sizing.Text);
         float scale = _theme.Layout.LayoutScale;
         _theme.Layout.Width = (int)(_cfg.PanelWidth * scale);
         if (canvas)
             _display.Size = Size.Round(new SizeF(_cfg.Canvas.Width * scale, _cfg.Canvas.Height * scale));
+        else if (_cfg.AutoHorizontal)
+        {
+            _strip = UIController.PackColumns(_groups.SelectMany(g => g.Items), _cfg.HorizontalSingleLine);
+            var strip = new HorizontalLayout(_theme, Width, LayoutMode.Horizontal, _cfg, this);
+            int height = strip.Build(_strip, availableWidth: Math.Max(200, Width - 48));
+            _display.Size = new Size(strip.PanelWidth, height);
+        }
         else
         {
             var layout = new UILayout(_theme);

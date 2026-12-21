@@ -1,6 +1,6 @@
-using SlimMonitor.src.Core;
-using SlimMonitor.src.UI.Controls;
-using static SlimMonitor.src.Core.UIUtils;
+using SlimMonitor.Core;
+using SlimMonitor.UI.Controls;
+using static SlimMonitor.Core.UIUtils;
 
 namespace SlimMonitor.ThemeEditor;
 
@@ -9,10 +9,10 @@ public sealed class ThemeEditorForm : Form
     private readonly Settings _cfg;
     private readonly Action<string> _apply;
     private readonly ThemePreviewControl _preview;
-    private readonly LiteComboBox _themes = new();
+    private readonly SlimComboBox _themes = new();
     private readonly Panel _fields = new BufferedPanel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Color.White };
-    private readonly List<LiteButton> _tabs = new();
-    private readonly LiteCheck _canvas;
+    private readonly List<SlimButton> _tabs = new();
+    private readonly SlimCheck _canvas;
     private Theme _theme = new();
     private int _tab;
     private string _name = "";
@@ -42,7 +42,7 @@ public sealed class ThemeEditorForm : Form
         top.Controls.Add(_themes);
         void ActionButton(string title, Action click)
         {
-            var button = new LiteButton(title);
+            var button = new SlimButton(title);
             button.Click += (_, _) => Run(click);
             top.Controls.Add(button);
         }
@@ -52,13 +52,13 @@ public sealed class ThemeEditorForm : Form
         ActionButton(LanguageManager.T("Editor.Delete"), DeleteTheme);
 
         var bottom = new Panel { Dock = DockStyle.Bottom, Height = S(56) };
-        _canvas = new LiteCheck(cfg.CanvasActive);
+        _canvas = new SlimCheck(cfg.CanvasActive);
         var previewToggle = _canvas.WithCaption(LanguageManager.T("Editor.PreviewCanvas"));
         previewToggle.Location = new Point(0, S(17));
         _canvas.CheckedChanged += (_, _) => Preview();
         bottom.Controls.Add(previewToggle);
-        var save = new LiteButton(LanguageManager.T("Editor.Save"));
-        var use = new LiteButton(LanguageManager.T("Editor.SaveAndUse"), true);
+        var save = new SlimButton(LanguageManager.T("Editor.Save"));
+        var use = new SlimButton(LanguageManager.T("Editor.SaveAndUse"), true);
         var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Dock = DockStyle.Right, Padding = S(new Padding(0,14,0,0)) };
         actions.Controls.AddRange([save, use]);
         bottom.Controls.Add(actions);
@@ -68,7 +68,7 @@ public sealed class ThemeEditorForm : Form
         var tabs = new FlowLayoutPanel { Dock = DockStyle.Top, Height = S(52), WrapContents = false };
         foreach (string title in new[] { LanguageManager.T("Editor.Colors"), LanguageManager.T("Editor.Fonts"), LanguageManager.T("Editor.Layout") })
         {
-            var b = new LiteButton(title);
+            var b = new SlimButton(title);
             b.Click += (_, _) => { _tab = _tabs.IndexOf(b); BuildFields(); };
             tabs.Controls.Add(b);
             _tabs.Add(b);
@@ -106,6 +106,8 @@ public sealed class ThemeEditorForm : Form
         catch (Exception ex)
         {
             MessageBox.Show(this, ex.Message, Text);
+            _themes.SelectedItem = _name;
+            return;
         }
         _themes.SelectedItem = _name;
         Text = LanguageManager.T("Menu.ThemeEditor");
@@ -145,7 +147,7 @@ public sealed class ThemeEditorForm : Form
         }
         void Swatch(string label, string value, Action<string> update)
         {
-            var button = new LiteButton(value) { Width = S(116), Height = S(29) };
+            var button = new SlimButton(value) { Width = S(116), Height = S(29) };
             void SetColor(string hex)
             {
                 button.Text = hex;
@@ -173,7 +175,7 @@ public sealed class ThemeEditorForm : Form
         }
         void Toggle(string label, bool value, Action<bool> update)
         {
-            var check = new LiteCheck(value) { AutoSize = false, Size = S(new Size(36, 24)) };
+            var check = new SlimCheck(value) { AutoSize = false, Size = S(new Size(36, 24)) };
             check.CheckedChanged += (_, _) => { update(check.Checked); Changed(); };
             Add(label, check);
         }
@@ -200,12 +202,12 @@ public sealed class ThemeEditorForm : Form
             var names = Task.Run(() => FontFamily.Families.Select(font => { using (font) return font.Name; }).ToArray());
             void Family(string label, string name, Action<string> update)
             {
-                var box = new LiteComboBox { Width = S(166) };
+                var box = new SlimComboBox { Width = S(166) };
                 if (string.IsNullOrWhiteSpace(name)) name = f.Family;
                 box.Items.Add(name);
                 box.SelectedIndex = 0;
                 _ = PopulateFonts(box, names);
-                box.Inner.SelectionChangeCommitted += (_, _) => { update(box.Inner.Text); Changed(); };
+                box.Inner.SelectionChangeCommitted += (_, _) => { update(box.SelectedIndex == 0 ? name : box.Inner.Text); Changed(); };
                 Add(label, box);
             }
             Family(LanguageManager.T("Editor.LabelFont"), f.Family, v => f.Family = v);
@@ -234,14 +236,23 @@ public sealed class ThemeEditorForm : Form
         _fields.ResumeLayout(true);
     }
 
-    private static async Task PopulateFonts(LiteComboBox box, Task<string[]> names)
+    private static async Task PopulateFonts(SlimComboBox box, Task<string[]> names)
     {
         try
         {
             var list = await names;
             if (box.IsDisposed) return;
             box.Inner.BeginUpdate();
-            try { box.Items.AddRange(list.Where(n => !box.Items.Contains(n)).ToArray()); }
+            try
+            {
+                string font = box.Text;
+                if (font.Length != 0 && !list.Contains(font, StringComparer.OrdinalIgnoreCase))
+                {
+                    box.Items[0] = $"{font} ({LanguageManager.T("Details.NotInstalled")})";
+                    box.SelectedIndex = 0;
+                }
+                box.Items.AddRange(list.Where(n => !box.Items.Contains(n)).ToArray());
+            }
             finally { box.Inner.EndUpdate(); }
         }
         catch (Exception ex) { DiagnosticsLog.Write("Fonts", ex); }
@@ -268,7 +279,7 @@ public sealed class ThemeEditorForm : Form
             return;
         }
         if (!copy && !ConfirmDiscard()) return;
-        string? name = LiteNamePrompt.Ask(this, LanguageManager.T("Editor.ThemeName"), rename ? _name : "");
+        string? name = SlimNamePrompt.Ask(this, LanguageManager.T("Editor.ThemeName"), rename ? _name : "");
         if (name == null) return;
         if (name == _name) return;
         if (!ThemeFileService.IsValidName(name) ||

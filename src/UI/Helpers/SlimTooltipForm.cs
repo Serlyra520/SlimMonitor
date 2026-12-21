@@ -4,15 +4,15 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Linq;
 using System.Windows.Forms;
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 
-namespace SlimMonitor.src.UI.Helpers
+namespace SlimMonitor.UI.Helpers
 {
     /// <summary>
     /// 一个轻量级、无闪烁、高性能的自定义悬浮提示窗体
     /// 支持 Grid 布局、主题颜色渲染和 Emoji 文本绘制
     /// </summary>
-    public class LiteTooltipForm : Form
+    public class SlimTooltipForm : Form
     {
         // 布局常量
         private const int PADDING_X = 10;
@@ -36,7 +36,7 @@ namespace SlimMonitor.src.UI.Helpers
         private Color _borderColor = Color.FromArgb(60, 60, 60);
         private Color _separatorColor = Color.FromArgb(80, 80, 80);
 
-        public LiteTooltipForm()
+        public SlimTooltipForm()
         {
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
@@ -203,14 +203,14 @@ namespace SlimMonitor.src.UI.Helpers
                 if (isBottomSide)
                 {
                     // 底部模式：尝试显示在上方
-                    if (y < workArea.Top) y = workArea.Top + 2; 
-                    if (y + h > workArea.Bottom) y = workArea.Bottom - h - 2;
+                    if (y < workArea.Top) y = workArea.Top + S(2);
+                    if (y + h > workArea.Bottom) y = workArea.Bottom - h - S(2);
                 }
                 else
                 {
                     // 顶部/上侧模式：显示在下方
                     y = targetRect.Bottom + S(4);
-                    if (y + h > workArea.Bottom) y = workArea.Bottom - h - 2;
+                    if (y + h > workArea.Bottom) y = workArea.Bottom - h - S(2);
                 }
             }
 
@@ -229,20 +229,8 @@ namespace SlimMonitor.src.UI.Helpers
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit; // 清晰文字
 
             // 1. 背景
-            using (var b = new SolidBrush(_bgColor))
-            {
-                g.FillRectangle(b, ClientRectangle);
-            }
-
-            // 2. 边框
-            // 优化：重用 Pen (虽然 Pen 创建开销很小，但为了极致性能)
-            // 实际上 .NET 的 Pen(Color) 构造函数已经很轻量。
-            // 重点是：减少 CreateGraphics 调用（我们用的是 e.Graphics，很好）。
-            
-            using (var p = new Pen(_borderColor))
-            {
-                g.DrawRectangle(p, 0, 0, Width - 1, Height - 1);
-            }
+            g.FillRectangle(UIUtils.GetBrush(_bgColor), ClientRectangle);
+            g.DrawRectangle(UIUtils.GetPen(_borderColor), 0, 0, Width - 1, Height - 1);
 
             if (_groups == null || _theme == null) return;
 
@@ -256,7 +244,7 @@ namespace SlimMonitor.src.UI.Helpers
             
             // 准备资源
             Color labelColor = ThemeManager.ParseColor(_theme.Color.TextPrimary);
-            using var penSep = new Pen(_separatorColor);
+            var penSep = UIUtils.GetPen(_separatorColor);
 
             // 优化：提前获取字体，避免在循环中重复查找 (GetFont 内部虽然有字典缓存，但仍有哈希查找开销)
             var smallFont = UIUtils.GetFont(_theme.FontItem.FontFamily.Name, Math.Max(8f, _theme.FontItem.Size - 0.5f), _isBold);
@@ -278,9 +266,10 @@ namespace SlimMonitor.src.UI.Helpers
                 {
                     var label = item.BoundConfig?.TaskbarLabel;
                     if (string.IsNullOrWhiteSpace(label)) label = item.BoundConfig?.DefaultLabel ?? item.Label;
-                    string value = item.GetFormattedText(true);
+                    var display = item.Format(true);
+                    string value = display.Text;
                     var bounds = new Rectangle(paddingX, currentY, Width - paddingX * 2, rowHeight);
-                    HorizontalRenderer.DrawPair(g, bounds, label, value, smallFont, smallFont, labelColor, item.GetTextColor(_theme));
+                    HorizontalRenderer.DrawPair(g, bounds, label, value, smallFont, smallFont, labelColor, display.TextColor(_theme));
                     currentY += rowHeight;
                 }
             }

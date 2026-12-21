@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Collections.Concurrent;
 using System.Drawing;
 using System.Text.Json.Serialization;
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 namespace SlimMonitor
 {
     public class Settings : IJsonOnDeserialized
@@ -30,6 +30,8 @@ namespace SlimMonitor
         [JsonIgnore] public bool CanvasActive => UseCanvas;
         public bool AutoHorizontal { get; set; }
         public int VerticalColumns { get; set; } = 1;
+        public int HorizontalBarHeight { get; set; }
+        public HashSet<string> HiddenGroupTitles { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public int HorizontalColumns { get; set; }
         [JsonIgnore] public bool HorizontalMode => !UseCanvas && AutoHorizontal;
 
@@ -52,10 +54,13 @@ namespace SlimMonitor
             UIScale = double.IsFinite(UIScale) ? Math.Clamp(UIScale, .5, 2) : 1;
             AnimationSpeed = Math.Clamp(AnimationSpeed, .01, 1);
             LogSizeMB = Math.Clamp(LogSizeMB, 1, 4096);
+            TrafficRetentionDays = Math.Clamp(TrafficRetentionDays, 0, 36500);
             LogMinutes = Math.Clamp(LogMinutes, 1, 43200);
             LogIntervalSeconds = Math.Clamp(LogIntervalSeconds, 1, 3600);
             OverlayRecoverySeconds = Math.Clamp(OverlayRecoverySeconds, 0, 60);
             BarHeight = Math.Clamp(BarHeight, 0, 16);
+            HorizontalBarHeight = Math.Clamp(HorizontalBarHeight, 0, 16);
+            HiddenGroupTitles ??= new(StringComparer.OrdinalIgnoreCase);
             PanelWidth = Math.Clamp(PanelWidth, 120, 1600);
             AlertTempThreshold = Math.Clamp(AlertTempThreshold, 30, 125);
             TaskbarFontSize = float.IsFinite(TaskbarFontSize) ? Math.Clamp(TaskbarFontSize, 6, 40) : DEFAULT_TB_SIZE_BOLD;
@@ -72,6 +77,7 @@ namespace SlimMonitor
             PreferredNetwork ??= "";
             PreferredDisk ??= "";
             PreferredGpu ??= "";
+            PreferredBattery ??= "";
             PreferredCpuFan ??= "";
             PreferredCaseFan ??= "";
             PreferredCpuPump ??= "";
@@ -110,6 +116,7 @@ namespace SlimMonitor
         public bool LogEnabled { get; set; }
         public Keys OverlayHotkey { get; set; } = Keys.Control | Keys.F1;
         public int LogSizeMB { get; set; } = 10;
+        public int TrafficRetentionDays { get; set; }
         public int LogMinutes { get; set; } = 60;
         public int LogIntervalSeconds { get; set; } = 1;
         public int OverlayRecoverySeconds { get; set; } = 2;
@@ -124,6 +131,7 @@ namespace SlimMonitor
         public string PreferredDisk { get; set; } = "";
         public string LastAutoDisk { get; set; } = "";
         public string PreferredGpu { get; set; } = "";
+        public string PreferredBattery { get; set; } = "";
         
         // ★★★ [新增] 首选风扇 ★★★
         public string PreferredCpuFan { get; set; } = "";
@@ -197,8 +205,8 @@ namespace SlimMonitor
         public int MemoryDisplayMode { get; set; } = 1;
 
         // ★ 2. 运行时缓存：存储探测到的总容量 (GB)
-        [JsonIgnore] public static float DetectedRamTotalGB { get; set; } = 0;
-        [JsonIgnore] public static float DetectedGpuVramTotalGB { get; set; } = 0;
+        [JsonIgnore] public float DetectedRamTotalGB { get; set; } = 0;
+        [JsonIgnore] public float DetectedGpuVramTotalGB { get; set; } = 0;
 
         // 开启后：CPU使用率、CPU频率、内存占用、磁盘读写 将优先从 Windows 计数器读取
         public bool UseWinPerCounters { get; set; } = true;
@@ -233,16 +241,14 @@ namespace SlimMonitor
         [JsonIgnore] public long SessionUploadBytes { get; set; } = 0;
         [JsonIgnore] public long SessionDownloadBytes { get; set; } = 0;
         internal bool MaxRecordsChanged;
+        internal volatile bool AutoDeviceChanged;
         internal long LastAutoSaveTick = -30000;
 
         public Dictionary<string, string> GroupAliases { get; set; } = new Dictionary<string, string>();
         public List<MonitorItemConfig> MonitorItems { get; set; } = new List<MonitorItemConfig>();
 
         // ★★★ [新增] 极简样式封装（复制到 Settings 类里） ★★★
-        public struct TBStyle { 
-            public string Font; public float Size; public bool Bold; 
-            public int Gap; public int Inner; public int VOff; 
-        }
+        public readonly record struct TBStyle(string Font, float Size, bool Bold, int Gap, int Inner, int VOff);
 
         // ★★★ 核心修复：添加全局保存锁，防止重置时被自动保存覆盖 ★★★
         [JsonIgnore]
@@ -275,13 +281,14 @@ namespace SlimMonitor
             copy.CanvasPresets = CanvasPresets.ToDictionary(entry => entry.Key, entry => entry.Value.Copy());
             copy.DefaultCanvas = DefaultCanvas.Copy();
             copy.GroupAliases = new(GroupAliases);
+            copy.HiddenGroupTitles = new(HiddenGroupTitles, StringComparer.OrdinalIgnoreCase);
             copy.ManualLimits = new(ManualLimits);
             copy.Thresholds = Thresholds.Copy();
             return copy;
         }
     }
 
-    public class MonitorItemConfig
+    public class MonitorItemConfig : IJsonOnDeserialized
     {
         // ★★★ 核心优化：使用字符串驻留池解决内存浪费 ★★★
         private string _key = "";
@@ -336,8 +343,22 @@ namespace SlimMonitor
         public string UserLabel { get; set; } = ""; 
         public string TaskbarLabel { get; set; } = "";
 
-        // ★★★ [新增] 自定义单位配置 ★★★
-        // null/"Auto" = 自动(默认), "" = 不显示, "{u}/s" = 自定义格式
+        public bool HidePanelLabel { get; set; }
+        public bool HidePanelUnit { get; set; }
+        public bool HideTaskbarLabel { get; set; }
+        public bool HideTaskbarUnit { get; set; }
+
+        // v0.2 早期配置用空白名称和空字符串单位表示隐藏。仅在读取旧文件时迁移。
+        void IJsonOnDeserialized.OnDeserialized()
+        {
+            if (UserLabel is { Length: > 0 } && string.IsNullOrWhiteSpace(UserLabel)) { HidePanelLabel = true; UserLabel = ""; }
+            if (TaskbarLabel is { Length: > 0 } && string.IsNullOrWhiteSpace(TaskbarLabel)) { HideTaskbarLabel = true; TaskbarLabel = ""; }
+            if (UnitPanel != null && string.IsNullOrWhiteSpace(UnitPanel)) { HidePanelUnit = true; UnitPanel = null; }
+            if (UnitTaskbar != null && string.IsNullOrWhiteSpace(UnitTaskbar)) { HideTaskbarUnit = true; UnitTaskbar = null; }
+            UserLabel ??= "";
+            TaskbarLabel ??= "";
+        }
+
         public string? UnitPanel { get; set; }
         public string? UnitTaskbar { get; set; }
         public bool VisibleInPanel { get; set; } = true;

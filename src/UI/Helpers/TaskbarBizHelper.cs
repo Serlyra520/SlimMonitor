@@ -2,10 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
-using SlimMonitor.src.Core;
-using static SlimMonitor.src.UI.Helpers.TaskbarWinHelper;
+using SlimMonitor.Core;
+using static SlimMonitor.UI.Helpers.TaskbarWinHelper;
 
-namespace SlimMonitor.src.UI.Helpers
+namespace SlimMonitor.UI.Helpers
 {
     /// <summary>
     /// 任务栏业务助手 (Business Helper)
@@ -21,6 +21,7 @@ namespace SlimMonitor.src.UI.Helpers
         private int _taskbarHeight = 32;
         private IntPtr _hTaskbar = IntPtr.Zero;
         private IntPtr _hTray = IntPtr.Zero;
+        private readonly TaskbarSpace _space = new();
         private bool _isWin11;
         
         // 样式相关
@@ -140,6 +141,8 @@ namespace SlimMonitor.src.UI.Helpers
             _winHelper.AttachToTaskbar(_hTaskbar);
         }
 
+        internal int TaskbarDpi => TaskbarWinHelper.GetTaskbarDpi(_hTaskbar);
+
         public void UpdateTaskbarRect()
         {
             _taskbarRect = _winHelper.GetTaskbarRect(_hTaskbar, _cfg.TaskbarMonitorDevice);
@@ -175,7 +178,8 @@ namespace SlimMonitor.src.UI.Helpers
                 return;
             }
 
-            var (centered, widgetWidth) = TaskbarWinHelper.GetOptions(TaskbarWinHelper.GetTaskbarDpi(_hTaskbar));
+            var (centered, widgetWidth) = TaskbarWinHelper.GetOptions(TaskbarDpi);
+            if (_space.Measured) widgetWidth = 0;
             int left;
             if (centered && _cfg.TaskbarAlignLeft)
                 left = _taskbarRect.Left + Margin(6) + Math.Max(0, widgetWidth + _cfg.TaskbarManualOffset);
@@ -187,6 +191,17 @@ namespace SlimMonitor.src.UI.Helpers
             int right = hasTray && tray.Left > _taskbarRect.Left ? tray.Left : _taskbarRect.Right;
             int width = Math.Min(panelWidth, Math.Max(1, right - _taskbarRect.Left));
             left = Math.Clamp(left, _taskbarRect.Left, right - width);
+            if (_isWin11)
+            {
+                var fit = _space.Place(_hTaskbar, _taskbarRect, right, left, width, Margin(5));
+                if (fit.IsEmpty)
+                {
+                    _winHelper.SetPosition(_hTaskbar, _taskbarRect.Right, _taskbarRect.Top, 1, _taskbarHeight);
+                    return;
+                }
+                left = fit.X;
+                width = fit.Width;
+            }
             _winHelper.SetPosition(_hTaskbar, left, _taskbarRect.Top, width, _taskbarHeight);
         }
 

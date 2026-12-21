@@ -1,17 +1,18 @@
-using SlimMonitor.src.Core;
-using SlimMonitor.src.UI.Controls;
-using static SlimMonitor.src.Core.UIUtils;
+using SlimMonitor.Core;
+using SlimMonitor.UI.Controls;
+using static SlimMonitor.Core.UIUtils;
 
-namespace SlimMonitor.src.UI.SettingsPage;
+namespace SlimMonitor.UI.SettingsPage;
 
 public sealed class MonitorPage : SettingsPageBase
 {
-    private const int Metric = 0, Alias = 1, Unit = 2, ShowItem = 3, Up = 4, Down = 5;
+    private const int Metric = 0, Alias = 1, Unit = 2, ShowItem = 3, Up = 4, Down = 5, LabelButton = 6, UnitButton = 7;
     private readonly MetricGrid _grid = new();
-    private readonly LiteButton _panelTab = new(LanguageManager.T("Menu.Automatic"));
-    private readonly LiteButton _barTab = new(LanguageManager.T("Menu.Taskbar"));
-    private readonly LiteCheck _onlyVisible = new(false);
+    private readonly SlimButton _panelTab = new(LanguageManager.T("Menu.Automatic"));
+    private readonly SlimButton _barTab = new(LanguageManager.T("Menu.Taskbar"));
+    private readonly SlimCheck _onlyVisible = new(false);
     private readonly Control _filter;
+    private readonly SlimButton _titles = new(LanguageManager.T("Editor.HideTitles"));
     private readonly Label _hint;
     private readonly List<Row> _rows = new();
     private bool _taskbar;
@@ -77,6 +78,16 @@ public sealed class MonitorPage : SettingsPageBase
             Add("Menu.showHide", 14, true, true);
             Add("Editor.Up", 9, true, true);
             Add("Editor.Down", 9, true, true);
+            Add("Editor.Label", 1, true, true);
+            Add("Menu.Unit", 1, true, true);
+            foreach (int index in new[] { LabelButton, UnitButton })
+            {
+                var cell = Columns[index];
+                cell.AutoSizeMode = DataGridViewAutoSizeColumnMode.None;
+                cell.MinimumWidth = cell.Width = S(34);
+            }
+            Columns[LabelButton].DisplayIndex = 2;
+            Columns[UnitButton].DisplayIndex = 4;
             Columns[Up].MinimumWidth = Columns[Down].MinimumWidth = Math.Max(Columns[Up].MinimumWidth, Columns[Down].MinimumWidth);
         }
     }
@@ -95,7 +106,16 @@ public sealed class MonitorPage : SettingsPageBase
         _panelTab.Click += (_, _) => SwitchTab(false);
         _barTab.Click += (_, _) => SwitchTab(true);
         _onlyVisible.CheckedChanged += (_, _) => UpdateRows();
-        tabs.Controls.AddRange([_panelTab, _barTab, _filter]);
+        _titles.Margin = S(new Padding(12, 3, 0, 0));
+        _titles.Click += (_, _) =>
+        {
+            Save();
+            if (AllTitlesHidden()) Config.HiddenGroupTitles.Clear();
+            else Config.HiddenGroupTitles.UnionWith(Config.MonitorItems.Select(i => i.UIGroup));
+            RefreshTitles();
+            _grid.Invalidate();
+        };
+        tabs.Controls.AddRange([_panelTab, _barTab, _filter, _titles]);
         _hint = new Label
         {
             ForeColor = UIColors.TextSub,
@@ -106,7 +126,8 @@ public sealed class MonitorPage : SettingsPageBase
         _grid.CellBeginEdit += (_, e) => e.Cancel = e.ColumnIndex == Unit && _rows[e.RowIndex].Item == null;
         _grid.CellClick += (_, e) =>
         {
-            if (e.RowIndex < 0) return;
+            if ((uint)e.RowIndex >= (uint)_rows.Count) return;
+            if (e.ColumnIndex is LabelButton or UnitButton) ToggleField(e.RowIndex, e.ColumnIndex);
             if (e.ColumnIndex == ShowItem) Toggle(e.RowIndex);
             if (e.ColumnIndex is Up or Down) MoveRow(e.RowIndex, e.ColumnIndex == Up ? -1 : 1);
         };
@@ -126,9 +147,14 @@ public sealed class MonitorPage : SettingsPageBase
         _grid.CellPainting += PaintCell;
         _grid.CellToolTipTextNeeded += (_, e) =>
         {
-            if (e.RowIndex < 0 || e.RowIndex >= _rows.Count || e.ColumnIndex is < Metric or > Unit) return;
+            if ((uint)e.RowIndex >= (uint)_rows.Count) return;
+            if (e.ColumnIndex is LabelButton or UnitButton)
+            {
+                e.ToolTipText = FieldAction(_rows[e.RowIndex], e.ColumnIndex);
+                return;
+            }
+            if (e.ColumnIndex is < Metric or > Unit) return;
             string text = _grid[e.ColumnIndex, e.RowIndex].Value?.ToString() ?? "";
-            if (text == " ") { e.ToolTipText = LanguageManager.T("Editor.HiddenValue"); return; }
             if (TextRenderer.MeasureText(text, UIFonts.For(text)).Width > _grid.Columns[e.ColumnIndex].Width - S(28))
                 e.ToolTipText = text;
         };
@@ -188,6 +214,8 @@ public sealed class MonitorPage : SettingsPageBase
         Save();
         _taskbar = taskbar;
         _filter.Visible = taskbar;
+        _titles.Visible = !taskbar;
+        RefreshTitles();
         _hint.Text = LanguageManager.T(taskbar ? "Editor.TaskbarHint" : "Menu.MonitorItemTip");
         _barTab.BackColor = _panelTab.ForeColor = taskbar ? UIColors.Primary : Color.White;
         _panelTab.BackColor = _barTab.ForeColor = taskbar ? Color.White : UIColors.Primary;
@@ -234,6 +262,48 @@ public sealed class MonitorPage : SettingsPageBase
         finally { _grid.ResumeLayout(true); }
     }
 
+    private bool AllTitlesHidden() => Config.MonitorItems.All(item => Config.HiddenGroupTitles.Contains(item.UIGroup));
+
+    private void RefreshTitles()
+    {
+        _titles.Text = LanguageManager.T(AllTitlesHidden() ? "Editor.ShowTitles" : "Editor.HideTitles");
+        _titles.Width = TextRenderer.MeasureText(_titles.Text, _titles.Font).Width + S(24);
+    }
+
+    private bool IsHidden(Row row, int column)
+    {
+        if (row.Item is not { } item) return Config.HiddenGroupTitles.Contains(row.Group);
+        if (column is Alias or LabelButton) return _taskbar ? item.HideTaskbarLabel : item.HidePanelLabel;
+        return _taskbar ? item.HideTaskbarUnit : item.HidePanelUnit;
+    }
+
+    private string FieldAction(Row row, int column)
+    {
+        if (column == UnitButton && row.Item == null) return "";
+        string what = row.Item == null ? "GroupTitle" : column == LabelButton ? "MetricLabel" : "MetricUnit";
+        return LanguageManager.T("Editor." + (IsHidden(row, column) ? "Show" : "Hide") + what);
+    }
+
+    private void ToggleField(int index, int column)
+    {
+        Save();
+        var row = _rows[index];
+        if (row.Item is not { } item)
+        {
+            if (column != LabelButton) return;
+            if (!Config.HiddenGroupTitles.Remove(row.Group)) Config.HiddenGroupTitles.Add(row.Group);
+            RefreshTitles();
+        }
+        else if (column == LabelButton)
+        {
+            if (_taskbar) item.HideTaskbarLabel = !item.HideTaskbarLabel;
+            else item.HidePanelLabel = !item.HidePanelLabel;
+        }
+        else if (_taskbar) item.HideTaskbarUnit = !item.HideTaskbarUnit;
+        else item.HidePanelUnit = !item.HidePanelUnit;
+        _grid.InvalidateRow(index);
+    }
+
     private bool? Visibility(Row row)
     {
         if (row.Item != null) return _taskbar ? row.Item.VisibleInTaskbar : row.Item.VisibleInPanel;
@@ -242,7 +312,7 @@ public sealed class MonitorPage : SettingsPageBase
     }
 
     private string UnitOf(MonitorItemConfig item) => MetricUtils.GetUnitStr(item.Key, 0,
-        _taskbar ? MetricUtils.UnitContext.SettingsTaskbar : MetricUtils.UnitContext.SettingsPanel);
+        _taskbar ? MetricUtils.UnitContext.SettingsTaskbar : MetricUtils.UnitContext.SettingsPanel, settings: Config);
 
     private void ReadCell(object? sender, DataGridViewCellValueEventArgs e)
     {
@@ -256,7 +326,8 @@ public sealed class MonitorPage : SettingsPageBase
             Alias => item == null ? Config.GroupAliases.GetValueOrDefault(row.Group, "")
                 : _taskbar ? string.IsNullOrEmpty(item.TaskbarLabel) ? item.DefaultShort : item.TaskbarLabel : item.UserLabel,
             Unit when item != null => (_taskbar ? item.UnitTaskbar : item.UnitPanel) switch
-                { null => UnitOf(item), "" => " ", var unit => unit },
+                { null => UnitOf(item), var unit => unit },
+            LabelButton or UnitButton => FieldAction(row, e.ColumnIndex),
             ShowItem => LanguageManager.T(Visibility(row) switch { true => "Menu.Enable", false => "Menu.Off", null => "Editor.Partial" }),
             Up or Down => LanguageManager.T(e.ColumnIndex == Up ? "Editor.MoveUp" : "Editor.MoveDown"),
             _ => ""
@@ -275,14 +346,14 @@ public sealed class MonitorPage : SettingsPageBase
         }
         else if (e.ColumnIndex == Unit)
         {
-            string? unit = value.Length == 0 || value == UnitOf(item) ? null : string.IsNullOrWhiteSpace(value) ? "" : value;
+            string? unit = string.IsNullOrWhiteSpace(value) || value == UnitOf(item) ? null : value;
             if (_taskbar) item.UnitTaskbar = unit;
             else item.UnitPanel = unit;
         }
         else if (e.ColumnIndex == Alias)
         {
-            var alias = value.Length > 0 && string.IsNullOrWhiteSpace(value) ? " " : value.Trim();
-            if (_taskbar) item.TaskbarLabel = alias == item.DefaultShort && alias != " " ? "" : alias;
+            var alias = value.Trim();
+            if (_taskbar) item.TaskbarLabel = alias == item.DefaultShort ? "" : alias;
             else item.UserLabel = alias.Equals(item.DefaultLabel, StringComparison.OrdinalIgnoreCase) ? "" : alias;
         }
     }
@@ -357,7 +428,8 @@ public sealed class MonitorPage : SettingsPageBase
         {
             Alias => Cursors.IBeam,
             Unit when _rows[index].Item != null => Cursors.IBeam,
-            ShowItem => Cursors.Hand,
+            LabelButton or ShowItem => Cursors.Hand,
+            UnitButton when _rows[index].Item != null => Cursors.Hand,
             Up or Down when CanMove(index, column) => Cursors.Hand,
             _ => Cursors.Default
         };
@@ -377,6 +449,7 @@ public sealed class MonitorPage : SettingsPageBase
         {
             using var header = new SolidBrush(UIColors.MainBg);
             g.FillRectangle(header, rect);
+            if (col is LabelButton or UnitButton) return;
             rect.Inflate(-S(4), 0);
             if (col < ShowItem) rect.X += S(10);
             TextRenderer.DrawText(g, _grid.Columns[col].HeaderText, UIFonts.Bold(9), rect, UIColors.TextSub,
@@ -412,10 +485,15 @@ public sealed class MonitorPage : SettingsPageBase
             TextRenderer.DrawText(g, label, group ? UIFonts.Bold(9) : UIFonts.For(label), text,
                 group ? UIColors.Primary : UIColors.TextMain, flags);
         }
+        else if (col is LabelButton or UnitButton)
+        {
+            if (col == LabelButton || !group)
+                VisibilityButton.Draw(g, rect, !IsHidden(row, col), hot, _grid.DeviceDpi / 96f);
+        }
         else if (col == ShowItem)
         {
             var track = new Rectangle(x - S(18), y - S(12), S(36), S(24));
-            LiteCheck.DrawTrack(g, track, Visibility(row), true);
+            SlimCheck.DrawTrack(g, track, Visibility(row), true);
         }
         else if (col is Up or Down)
         {
@@ -435,7 +513,7 @@ public sealed class MonitorPage : SettingsPageBase
             {
                 string value = e.Value?.ToString() ?? "";
                 field.Inflate(-S(8), 0);
-                TextRenderer.DrawText(g, value, UIFonts.For(value), field, UIColors.TextSub, flags);
+                TextRenderer.DrawText(g, value, UIFonts.For(value), field, IsHidden(row, col) ? Color.SlateGray : UIColors.TextSub, flags);
             }
         }
 

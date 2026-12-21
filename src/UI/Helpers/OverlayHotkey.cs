@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace SlimMonitor.src.UI.Helpers;
+namespace SlimMonitor.UI.Helpers;
 
 internal sealed class OverlayHotkey
 {

@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
-using SlimMonitor.src.Core;
+using SlimMonitor.Core;
 
-namespace SlimMonitor.src.UI.Helpers;
+namespace SlimMonitor.UI.Helpers;
 
 internal sealed class AdaptiveAppearance : IDisposable
 {
@@ -39,6 +39,20 @@ internal sealed class AdaptiveAppearance : IDisposable
         float fit = cfg.CanvasActive
             ? Math.Min(workArea.Width / (dpi * cfg.Canvas.Width), workArea.Height / (dpi * cfg.Canvas.Height))
             : cfg.HorizontalMode ? scale : workArea.Width / (dpi * Math.Max(1, cfg.PanelWidth));
+        if (!cfg.CanvasActive && !cfg.HorizontalMode)
+        {
+            var groups = cfg.MonitorItems.Where(m => m.VisibleInPanel).GroupBy(m => m.UIGroup).ToArray();
+            int columns = Math.Max(1, Math.Min(cfg.VerticalColumns, (int)(workArea.Width / Math.Max(1, dpi * cfg.PanelWidth * scale))));
+            int total = 0, tallest = 0;
+            foreach (var group in groups)
+            {
+                int rows = group.Key is "DISK" or "NET" or "DATA" ? (group.Count() + 1) / 2 : group.Count();
+                int height = rows * 43 + (cfg.HiddenGroupTitles.Contains(group.Key) ? 0 : 42);
+                total += height;
+                tallest = Math.Max(tallest, height);
+            }
+            fit = Math.Min(fit, workArea.Height / (dpi * (40 + Math.Max(tallest, total / columns))));
+        }
         scale = Math.Min(scale, fit);
         return (scale, Math.Min(text, scale * 1.04f));
     }
